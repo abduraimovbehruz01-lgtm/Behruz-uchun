@@ -638,9 +638,9 @@ def _cover(im, cw, ch, resample=Image.LANCZOS):
     """Rasmni cw x ch kadrni to'liq qoplaydigan qilib (markazdan) kattalashtiradi — oraliq ulkan rasm yasamasdan."""
     w, h = im.size
     sc = max(cw / w, ch / h)
-    vw, vh = cw / sc, ch / sc
-    l, t = (w - vw) / 2, (h - vh) / 2
-    return im.resize((cw, ch), resample, box=(l, t, l + vw, t + vh))
+    vw, vh = min(w, cw / sc), min(h, ch / sc)   # suzuvchi nuqta xatosi chegaradan chiqarmasin
+    l, t = max(0.0, (w - vw) / 2), max(0.0, (h - vh) / 2)
+    return im.resize((cw, ch), resample, box=(l, t, min(w, l + vw), min(h, t + vh)))
 
 
 def prepare_clip(panel_path, base_path):
