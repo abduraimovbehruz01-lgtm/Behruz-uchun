@@ -1,13 +1,14 @@
 """Manga-video: botdagi /manga buyrug'i.
 
 Oqim: /manga → manga sahifalari (rasm yoki ZIP/CBZ) → «✅ Tugadi» → bot panellarni kesib raqamlangan rasm yuboradi →
-siz har panel uchun bitta qator matn yuborasiz → ovozsiz, ElevenLabs ovozi bilan yoki o'zingiz yuborgan audio
+Gemini panellarni ko'rib har biriga o'zbekcha matn yozadi (yoki siz o'zingiz yuborasiz) → ovozsiz, ElevenLabs ovozi bilan yoki o'zingiz yuborgan audio
 (Blox lab, o'z ovozingiz) bilan subtitrli vertikal (9:16) video yasaydi, qo'shiq qo'shadi.
 
 Bu modul bot.py dagi umumiy narsalardan (bot, dp, music, gem, HEAVY ...) foydalanadi: setup() ularni oladi va
 handlerlarni dp ga BIRINCHI bo'lib ro'yxatdan o'tkazadi (kino oqimiga xalaqit bermaslik uchun faqat /manga seansi
 ochiq bo'lgandagina ishlaydi)."""
 import asyncio
+import base64
 import html
 import logging
 import os
@@ -32,10 +33,12 @@ D = None  # setup() to'ldiradi: umumiy narsalar (bot, music, gem ...)
 SESS: dict = {}
 IMG_MIME = ("image/jpeg", "image/png", "image/webp", "image/bmp", "image/gif", "image/tiff")
 ZIP_EXT = re.compile(r"\.(zip|cbz)$", re.I)
-NUM_LINE = re.compile(r"^\s*(\d{1,3})\s*[.):]\s+(.*)$")
+NUM_LINE = re.compile(r"^\s*(\d{1,3})\s*[.):]\s*(.*)$")
 AUDIO_EXT = re.compile(r"\.(mp3|m4a|aac|wav|ogg|oga|opus|flac|amr|wma|mp4a)$", re.I)
 TEXT_WAIT = 2.0   # uzun matnni Telegram bir necha xabarga bo'ladi — shuncha kutib, birlashtiramiz
 MAX_FILE = 200 * 1024 * 1024
+AUTO_TEXT = os.environ.get("MANGA_AUTO_TEXT", "1") == "1"   # panellar topilgach matnni Gemini o'zi yozadi
+AUTO_BATCH = max(5, int(os.environ.get("MANGA_AUTO_BATCH", "40")))  # bitta Gemini so'roviga nechta panel
 
 
 @dataclass
@@ -67,6 +70,8 @@ class Sess:
     buf: list = field(default_factory=list)   # kelayotgan matn bo'laklari
     buf_t: float = 0.0
     text_task: asyncio.Task | None = None
+    auto_task: asyncio.Task | None = None   # Gemini matn yozayotgan vazifa
+    gen: int = 0                            # panellar qayta qirqilsa oshadi (eski Gemini javobi tashlanadi)
 
 
 def esc(s):
@@ -130,6 +135,7 @@ def drop(uid):
     if s:
         if s.refresh_task and not s.refresh_task.done():
             s.refresh_task.cancel()
+        _stop_auto(s)
         shutil.rmtree(s.dir, ignore_errors=True)
 
 
@@ -187,7 +193,8 @@ async def cmd_manga(m: Message):
         "🎞 <b>Manga-video</b>\n\n"
         "Manga sahifalarini yuboring: <b>rasm</b> (sifat uchun «fayl» qilib yuborgan yaxshi), <b>PDF</b> yoki <b>ZIP / CBZ</b>. "
         "Webtoon bo‘laklarini ham shunday yuborasiz.\n\n"
-        "Hammasini yuborib bo‘lgach «✅ Tugadi» ni bosing — men panellarni qirqib, raqamlab ko‘rsataman.",
+        "Hammasini yuborib bo‘lgach «✅ Tugadi» ni bosing — men panellarni qirqib, raqamlab ko‘rsataman"
+        + (", matnni esa Gemini o‘zi yozadi." if AUTO_TEXT and D.gem is not None else "."),
         reply_markup=kb([("❌ Bekor", "mg_cancel")]))
     s.msg_id = sm.message_id
     sweep_old(D.work_dir)
@@ -265,23 +272,37 @@ async def on_page(m: Message):
 
 # ---------------------------------------------------------------- panellarni topish
 
-def _texts_prompt(s):
+def _texts_prompt(s, auto=False):
     n = len(s.panels)
-    return (f"✅ <b>{n}</b> ta panel topildi (raqamlari rasmda).\n\n"
-            "Endi matnni yuboring: <b>har panel uchun bitta qator</b> (1-qator → 1-panel, 2-qator → 2-panel …). "
-            "Panelga matn kerak bo‘lmasa shu qatorga «-» yozing.\n"
-            "Boshqacha usul: qatorlarni raqam bilan yozsangiz (<code>3. matn</code>), faqat kerakli panellarga qo‘yiladi.\n"
-            "🌐 Inglizcha yoki boshqa tilda yozsangiz ham bo‘ladi — o‘zbekchaga o‘giraman va avval sizga ko‘rsataman.\n"
-            "🎙 Matndan keyin ovoz qo‘shish mumkin: ElevenLabs yoki o‘zingiz yuborgan audio (Blox lab, o‘z ovozingiz).\n\n"
-            "Panellar noto‘g‘ri kesilgan yoki tartibi teskari bo‘lsa — pastdagi tugma bilan o‘qish yo‘nalishini almashtiring.")
+    t = f"✅ <b>{n}</b> ta panel topildi (raqamlari rasmda).\n\n"
+    if auto:
+        t += ("🤖 Matnni <b>Gemini o‘zi yozadi</b>: panellarni ko‘rib, har biriga qisqa o‘zbekcha subtitr tayyorlaydi "
+              "va sizga ko‘rsatadi.\n"
+              "✍️ O‘zingiz yozmoqchi bo‘lsangiz — matnni yuboring: har panel uchun bitta qator yoki "
+              "<code>3. matn</code>.\n"
+              "🎬 Matnsiz video kerak bo‘lsa — «Matnsiz yasash».\n\n")
+    else:
+        t += ("Endi matnni yuboring: <b>har panel uchun bitta qator</b> (1-qator → 1-panel, 2-qator → 2-panel …). "
+              "Panelga matn kerak bo‘lmasa shu qatorga «-» yozing.\n"
+              "Boshqacha usul: qatorlarni raqam bilan yozsangiz (<code>3. matn</code>), faqat kerakli panellarga qo‘yiladi.\n"
+              "🌐 Inglizcha yoki boshqa tilda yozsangiz ham bo‘ladi — o‘zbekchaga o‘giraman va avval sizga ko‘rsataman.\n"
+              + ("🤖 Yoki «Matnni Gemini yozsin» tugmasini bosing — o‘zi yozib beradi.\n" if D.gem is not None else "")
+              + "🎙 Matndan keyin ovoz qo‘shish mumkin: ElevenLabs yoki o‘zingiz yuborgan audio (Blox lab, o‘z ovozingiz).\n\n")
+    return t + "Panellar noto‘g‘ri kesilgan yoki tartibi teskari bo‘lsa — pastdagi tugma bilan o‘qish yo‘nalishini almashtiring."
 
 
-def _texts_kb(s):
+def _texts_kb(s, gemini_btn=True):
     way = "o‘ngdan chapga (yapon manga)" if s.rtl else "chapdan o‘ngga (webtoon, manhva)"
-    return kb([(f"↔ Hozir: {way}", "mg_rtl")], [("🎬 Matnsiz yasash", "mg_go")], [("❌ Bekor", "mg_cancel")])
+    rows = [[(f"↔ Hozir: {way}", "mg_rtl")]]
+    if gemini_btn and D.gem is not None:
+        rows.append([("🤖 Matnni Gemini yozsin", "mg_auto")])
+    rows += [[("🎬 Matnsiz yasash", "mg_go")], [("❌ Bekor", "mg_cancel")]]
+    return kb(*rows)
 
 
 async def analyse(s):
+    s.gen += 1
+    _stop_auto(s)
     s.state = "busy"
     st = await D.bot.send_message(s.chat_id, "✂️ Panellar qirqilmoqda…")
     try:
@@ -306,9 +327,12 @@ async def analyse(s):
     else:
         for i in range(0, len(sheets), 10):
             await D.bot.send_media_group(s.chat_id, [InputMediaPhoto(media=FSInputFile(p)) for p in sheets[i:i + 10]])
-    await D.bot.send_message(s.chat_id, _texts_prompt(s), reply_markup=_texts_kb(s))
+    auto = AUTO_TEXT and D.gem is not None
+    await D.bot.send_message(s.chat_id, _texts_prompt(s, auto), reply_markup=_texts_kb(s, gemini_btn=not auto))
     s.state = "texts"
     mark(s)
+    if auto:
+        start_auto(s)
 
 
 # ---------------------------------------------------------------- matn
@@ -325,7 +349,7 @@ def parse_lines(text, n):
             out = [""] * n
             for x in m:
                 out[int(x.group(1)) - 1] = x.group(2).strip()
-            return [("" if t == "-" else t) for t in out], None, None
+            return [("" if t in ("-", "—", "–") else t) for t in out], None, None
     if len(raw) > n:
         return None, None, (f"Qator ko‘p: {len(raw)} ta qator, lekin panel {n} ta. "
                             "Ortiqcha qatorlarni olib tashlab, qayta yuboring.")
@@ -403,14 +427,186 @@ def _choice_text(s):
     return t
 
 
-def _choice_kb(s, with_orig=False):
+def _choice_kb(s, with_orig=False, regen=False):
     rows = [[("🎬 Ovozsiz yasash", "mg_go")]]
     if D.eleven_key:
         rows.append([("🎙 ElevenLabs bilan o‘qit", "mg_eleven")])
     rows.append([("📋 Ovoz uchun matn", "mg_copy")])
     if with_orig:
         rows.append([("↩️ Asl matnni qoldirish", "mg_orig")])
+    if regen and D.gem is not None:
+        rows.append([("🔄 Gemini qayta yozsin", "mg_auto")])
     return kb(*rows)
+
+
+# ---------------------------------------------------------------- matnni Gemini yozadi
+
+AUTO_SCHEMA = {"type": "OBJECT", "properties": {"qatorlar": {"type": "ARRAY", "items": {
+    "type": "OBJECT", "properties": {"panel": {"type": "INTEGER"}, "matn": {"type": "STRING"}},
+    "required": ["panel", "matn"]}}}, "required": ["qatorlar"]}
+
+
+def _auto_prompt(a, b, total, before):
+    p = ("You write subtitles for a vertical short video (Instagram Reels) made from manga / webtoon panels. "
+         f"The video has {total} panels in reading order; here are panels {a}–{b}, each image preceded by its number.\n"
+         "For EACH panel write ONE subtitle in natural, vivid spoken Uzbek (Latin script; write o‘ and g‘ with the "
+         "‘ sign) that helps the viewer follow the story: translate and condense the key dialogue of that panel "
+         "(a character's line can be a short quote) or briefly narrate what happens.\n"
+         "Rules: at most about 70 characters; no emojis, hashtags or panel numbers; keep character names consistent; "
+         "do not invent anything that is not shown. If a panel adds nothing new (pure transition, sound effect only, "
+         "repeated reaction, empty background) — use \"-\" for it.\n"
+         f"Return JSON {{\"qatorlar\": [{{\"panel\": <number>, \"matn\": \"<subtitle or ->\"}}]}} with exactly one "
+         f"item for every panel from {a} to {b}.")
+    if before:
+        p += "\n\nStory so far (subtitles of the previous panels):\n" + "\n".join(before)
+    return p
+
+
+def _fill(texts, res, a, b):
+    """Gemini javobini panel raqami bo'yicha texts[a:b] ga joylaydi. Qaytaradi: nechta panelga javob keldi."""
+    items = res.get("qatorlar") if isinstance(res, dict) else res
+    items = [it for it in (items if isinstance(items, list) else []) if isinstance(it, dict)]
+
+    def num(it):
+        try:
+            return int(it.get("panel"))
+        except (TypeError, ValueError):
+            return None
+
+    nums = [num(it) for it in items]
+    if items and all(x is None for x in nums) and len(items) == b - a:
+        nums = list(range(a + 1, b + 1))           # raqamsiz, lekin soni to'g'ri — tartib bo'yicha
+    elif a > 0 and nums and not any(x is not None and a < x <= b for x in nums):
+        nums = [None if x is None else a + x for x in nums]   # har bo'lakni 1 dan sanagan
+    got = 0
+    for it, x in zip(items, nums):
+        if x is None or not a < x <= b:
+            continue
+        t = " ".join(str(it.get("matn") or "").split())
+        texts[x - 1] = "" if t in ("-", "—", "–") else t
+        got += 1
+    return got
+
+
+def _auto_stale(s, gen):
+    """Bu orada foydalanuvchi o'z matnini yubordi, yo'nalishni almashtirdi, video yasashni boshladi yoki seansni yopdi."""
+    return SESS.get(s.uid) is not s or s.gen != gen or s.state != "texts" or s.texts is not None
+
+
+def _stop_auto(s):
+    t, s.auto_task = s.auto_task, None
+    if t and not t.done() and t is not asyncio.current_task():
+        t.cancel()
+
+
+def start_auto(s):
+    """Matnni Gemini yozishini boshlaydi (avvalgisi bo'lsa — to'xtatib)."""
+    _stop_auto(s)
+    s.texts, s.orig, s.voice_wav = None, None, None
+    s.auto_task = asyncio.create_task(auto_texts(s, s.gen))
+
+
+def _numbered(texts):
+    return [f"{i + 1}. {t or '-'}" for i, t in enumerate(texts)]
+
+
+async def send_numbered(s, title, texts):
+    """Matnni raqamlab yuboradi (bosib nusxa olib, tuzatib qayta yuborish oson bo'lsin)."""
+    chunks, cur = [], ""
+    for ln in _numbered(texts):
+        if cur and len(cur) + len(ln) + 1 > 3400:
+            chunks.append(cur)
+            cur = ""
+        cur += ln + "\n"
+    if cur:
+        chunks.append(cur)
+    for i, ch in enumerate(chunks):
+        await D.bot.send_message(s.chat_id, (title + "\n" if i == 0 else "") + f"<pre>{esc(ch.strip())}</pre>")
+
+
+async def _auto_batch(s, texts, a, b, n):
+    before = [f"{i + 1}. {t}" for i, t in enumerate(texts[:a]) if t][-20:]
+    paths = [p["path"] for p in s.panels[a:b]]
+    imgs = await asyncio.to_thread(lambda: [manga.panel_jpeg(p) for p in paths])
+    parts = [{"text": _auto_prompt(a + 1, b, n, before)}]
+    for i, data in enumerate(imgs):
+        parts.append({"text": f"Panel {a + i + 1}:"})
+        parts.append({"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(data).decode()}})
+    del imgs
+    return await D.gem.generate_json(D.http(), parts, AUTO_SCHEMA, temperature=0.4, timeout=240,
+                                     prefer_strong=True, budget=300, max_wait=120)
+
+
+AUTO_FAIL_KB = (("🤖 Gemini qayta urinsin", "mg_auto"),), (("🎬 Matnsiz yasash", "mg_go"),)
+
+
+async def _auto_texts(s, gen):
+    n = len(s.panels)
+    head = "🤖 Gemini panellarni ko‘rib, matn yozyapti…"
+    st = await D.bot.send_message(s.chat_id, f"{head} (0/{n})")
+    if D.gemini is not None:
+        D.gemini.NOTIFY.set(lambda t: asyncio.ensure_future(_st(st, t)))
+    texts, done, err, t0 = [""] * n, 0, None, time.time()
+    try:
+        for a in range(0, n, AUTO_BATCH):
+            b = min(n, a + AUTO_BATCH)
+            try:
+                res = await _auto_batch(s, texts, a, b, n)
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                err = e
+                log.warning("manga avto-matn %d–%d: %r", a + 1, b, e)
+                break
+            got = _fill(texts, res, a, b)
+            if got < (b - a) // 2:
+                log.warning("manga avto-matn %d–%d: Gemini faqat %d ta panelga javob berdi", a + 1, b, got)
+            if _auto_stale(s, gen):
+                return
+            done = b
+            if done < n:
+                await _st(st, f"{head} ({done}/{n})")
+    finally:
+        try:
+            await st.delete()
+        except Exception:
+            pass
+    if _auto_stale(s, gen):
+        return
+    if not done:
+        why = esc(D.short_err(err)) if err else "javob kelmadi"
+        return await D.bot.send_message(
+            s.chat_id, f"⚠️ Gemini hozir matn yoza olmadi ({why}).\n\n"
+                       "Biroz kutib qayta urinib ko‘ring, matnni o‘zingiz yuboring yoki matnsiz yasang.",
+            reply_markup=kb(*AUTO_FAIL_KB))
+    s.texts, s.orig, s.voice_wav = texts, None, None
+    mark(s)
+    log.info("manga avto-matn: %d panel, %d ta qator, %.0fs", n, sum(1 for t in texts if t), time.time() - t0)
+    await send_numbered(s, "🤖 <b>Gemini yozgan matn:</b>", texts)
+    note = ("✏️ Tuzatmoqchi bo‘lsangiz — matnni bosib nusxa oling, kerakli qatorlarni o‘zgartirib qayta yuboring "
+            "(«-» — matnsiz panel).")
+    if done < n:
+        note += f"\n⚠️ Gemini {done + 1}–{n}-panellarga yeta olmadi — ular hozircha matnsiz."
+    await D.bot.send_message(s.chat_id, note + "\n\n" + _choice_text(s), reply_markup=_choice_kb(s, regen=True))
+
+
+async def auto_texts(s, gen):
+    """Panellarni Gemini'ga ko'rsatib, har biriga qisqa o'zbekcha subtitr yozdiradi va tayyor matnni ko'rsatadi."""
+    try:
+        await _auto_texts(s, gen)
+    except asyncio.CancelledError:
+        raise
+    except Exception as e:
+        log.exception("manga avto-matn xato")
+        if _auto_stale(s, gen):
+            return
+        try:
+            await D.bot.send_message(
+                s.chat_id, f"❌ Gemini matn yozishda xatolik: {esc(D.short_err(e))}\n"
+                           "Qayta urinib ko‘ring, matnni o‘zingiz yuboring yoki matnsiz yasang.",
+                reply_markup=kb(*AUTO_FAIL_KB))
+        except Exception:
+            pass
 
 
 async def _st(msg, text):
@@ -454,6 +650,7 @@ async def _text_worker(s):
 
 
 async def process_text(s, text):
+    _stop_auto(s)               # o'z matningiz Gemini'nikidan ustun
     texts, warn, err = parse_lines(text, len(s.panels))
     if err:
         return await D.bot.send_message(s.chat_id, "❌ " + err)
@@ -789,11 +986,24 @@ async def on_cb(c: CallbackQuery):
         await c.answer("O‘qish yo‘nalishi almashtirildi")
         s.rtl = not s.rtl
         return await analyse(s)
+    if act == "mg_auto":
+        if s.state != "texts":
+            return await c.answer()
+        if D.gem is None:
+            return await c.answer("Gemini ulanmagan.", show_alert=True)
+        if s.auto_task and not s.auto_task.done():
+            return await c.answer("⏳ Gemini allaqachon yozyapti…")
+        await c.answer()
+        rows = c.message.reply_markup.inline_keyboard if c.message and c.message.reply_markup else []
+        if not any(b.callback_data == "mg_rtl" for row in rows for b in row):
+            await unbutton()          # panel xabaridagi (yo'nalish, matnsiz) tugmalar qoladi
+        return start_auto(s)
     if act == "mg_go":
         if s.state != "texts":
             return await c.answer()
         await c.answer()
         await unbutton()
+        _stop_auto(s)
         if s.texts is None:
             s.texts = [""] * len(s.panels)
         return await render(s)

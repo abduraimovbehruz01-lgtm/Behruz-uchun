@@ -8,6 +8,7 @@ Qismlar:
   concat_clips, mux_music — yig'ish va qo'shiq qo'shish
 """
 import asyncio
+import io
 import logging
 import math
 import os
@@ -242,6 +243,15 @@ def _open_rgb(path):
     im = Image.open(path)
     im = ImageOps.exif_transpose(im)
     return _to_rgb(im)
+
+
+def panel_jpeg(path, max_side=768, quality=78):
+    """Gemini'ga ko'rsatish uchun panelning kichik JPEG nusxasi (bayt)."""
+    im = _open_rgb(path)
+    im.thumbnail((max_side, max_side), Image.LANCZOS)
+    buf = io.BytesIO()
+    im.save(buf, "JPEG", quality=quality)
+    return buf.getvalue()
 
 
 # ---------------------------------------------------------------- panellarni topish

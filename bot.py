@@ -1207,8 +1207,8 @@ WELCOME = (
     "(45–120 soniya) effektsiz kesib, mos qo‘shiq bilan yasayman.\n"
     "🎵 Qo‘shiq (mp3) yuborsangiz, saqlab qo‘yaman va har videoga mosini o‘zim tanlayman.\n"
     "🤖 Ovozni o‘zingiz yozmasangiz, matn tagidagi «ElevenLabs ovozida o‘qit» tugmasini bosing (/ovoz — diktor).\n"
-    "📖 Manga-video: /manga — manga sahifalarini yuborasiz, matnni o‘zingiz yozasiz, men panellarni qirqib, "
-    "subtitrli vertikal video yasayman.\n\n"
+    "📖 Manga-video: /manga — manga sahifalarini yuborasiz, men panellarni qirqaman, Gemini har panelga "
+    "o‘zbekcha matn yozadi va subtitrli vertikal video yasayman.\n\n"
     "Buyruqlar: /manga — manga-video, /uzunlik — video uzunligi, /musiqa — qo‘shiqlar ro‘yxati, "
     + ("/kod 125 — kodni o‘zgartirish, " if CODE_ENABLED else "") +
     "/bekor — joriy ishni to‘xtatish."
