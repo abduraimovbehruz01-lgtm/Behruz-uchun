@@ -44,8 +44,11 @@ if WATERMARK.lower() in ("-", "0", "off", "none", "yoq", "yo'q", "yo‘q"):
 CTA_TEXT = os.environ.get("CTA_TEXT", "Kinoni ko‘rmoqchi bo‘lsangiz, profilimdagi botga {kod} kodini yuboring.")
 CTA_LINE1 = os.environ.get("CTA_LINE1", "@behruzfilmbot").strip()
 CAPTION_CTA = os.environ.get("CAPTION_CTA", "🔢 Kod: {kod} — kinoni ko‘rish uchun profilimdagi botga yuboring 🍿")
-SPOKEN_CTA = os.environ.get("CTA_SPOKEN", "0") == "1"  # hikoya oxirida «...botga kodni yuboring» gapi (standart: yo'q)
-CODE_SPOKEN = os.environ.get("CODE_SPOKEN", "1") == "1"  # hikoya oxirida kino kodi ovoz bilan aytiladi
+# Kino/anime kodi. Standart: O'CHIQ — bot kodni so'ramaydi, videoga yozmaydi, ovozda aytmaydi, izohga qo'shmaydi.
+# Qaytadan yoqish uchun Render'da CODE_ENABLED=1 qo'ying.
+CODE_ENABLED = os.environ.get("CODE_ENABLED", "0") == "1"
+SPOKEN_CTA = CODE_ENABLED and os.environ.get("CTA_SPOKEN", "0") == "1"  # hikoya oxirida «...botga kodni yuboring» gapi
+CODE_SPOKEN = CODE_ENABLED and os.environ.get("CODE_SPOKEN", "1") == "1"  # hikoya oxirida kino kodi ovoz bilan aytiladi
 CODE_SPOKEN_TEXT = os.environ.get("CODE_SPOKEN_TEXT", "Kino kodi: {kod}.")
 CODE_LABEL = {"kino": os.environ.get("CODE_LABEL_KINO", "Kino kodi: {kod}"),
               "anime": os.environ.get("CODE_LABEL_ANIME", "Anime kodi: {kod}")}
@@ -337,7 +340,7 @@ def insta_caption(job, text=None):
     text = text or job.caption
     if text:
         parts.append(text)
-    if job.code:
+    if CODE_ENABLED and job.code:
         cta = CAPTION_CTA.format(kod=job.code)
         parts.append(cta.replace("kinoni", "animeni") if job.kind == "anime" else cta)
     tags = job.tags or clean_tags([], job)
@@ -347,14 +350,14 @@ def insta_caption(job, text=None):
 
 
 def code_label(job):
-    """Videoning pastidagi yozuv: «Kino kodi: 125» yoki «Anime kodi: 125» (kod bo'lmasa — bo'sh)."""
-    if not job.code:
+    """Videoning pastidagi yozuv: «Kino kodi: 125» yoki «Anime kodi: 125» (kod o'chiq yoki yo'q bo'lsa — bo'sh)."""
+    if not (CODE_ENABLED and job.code):
         return ""
     return CODE_LABEL.get(job.kind, CODE_LABEL["kino"]).format(kod=job.code)
 
 
 def kind_button(job):
-    return (f"🏷 {code_label(job) or 'Kino kodi'}  🔁", "kind")
+    return (f"🏷 {code_label(job) or ('Anime' if job.kind == 'anime' else 'Kino')}  🔁", "kind")
 
 
 def remap_script(job, sentences):
@@ -448,7 +451,7 @@ async def ask_next(job):
     if not job.name:
         job.asking = "name"
         await bot.send_message(job.chat_id, "🎬 Kino nomini yozing.\nMasalan: <i>Pet Sematary 2019</i>")
-    elif not job.code:
+    elif CODE_ENABLED and not job.code:
         job.asking = "code"
         await bot.send_message(job.chat_id, "🔢 Kino kodini yozing (videoning pastida chiqadi).\nMasalan: <i>125</i>")
     else:
@@ -534,7 +537,7 @@ async def analyse(job):
                     pass
         if not job.script:
             await st.set("✍️ Hikoya matni yozilmoqda…", force=True)
-            if not job.code:
+            if CODE_ENABLED and not job.code:
                 await wait_for(lambda: job.code, 1800)
             job.target_sec = await get_len(job.chat_id)
             res = await write_checked(job)
@@ -566,7 +569,7 @@ async def send_script(job):
             "Matnni o‘zgartirmoqchi bo‘lsangiz, o‘zgartirilgan matnni yozib yuboring.</i>")
     text += "\n\n🎵 <i>Ovozsiz video kerak bo‘lsa — «Oddiy video»: kinoning eng qiziq sahnasi + qo‘shiq.</i>"
     rows = [[("🎵 Oddiy video (ovozsiz)", "plain")], [("🔄 Boshqa matn", "regen")]]
-    if job.code:
+    if CODE_ENABLED and job.code:
         rows.append([kind_button(job)])
     if ELEVEN_KEY:
         rows.insert(0, [("🤖 ElevenLabs ovozida o‘qit", "tts")])
@@ -630,7 +633,7 @@ async def render(job):
         windows = [(s["start"], s["end"]) for s in job.script]
         shots = video.plan_shots(seg_durs, windows, job.duration, base_len=2.0 if total < 75 else 2.4)
         maxrate = video.video_maxrate(total)
-        has_cta = False  # oxirida «@bot / KOD» yozuvi yo'q — kod butun video davomida pastda yoziladi
+        has_cta = False  # oxirida «@bot / KOD» yozuvi yo'q (kod yoqilgan bo'lsa — butun video davomida pastda)
         cta = None
         last = len(job.script) - 1
         vfiles, afiles, used = [], [], []
@@ -1197,7 +1200,7 @@ mangabot.setup(bot=bot, dp=dp, allowed=allowed, short_err=short_err, work_dir=WO
 WELCOME = (
     "Salom! 🎬 Men kinodan 1 daqiqalik qisqa hikoya-video yasayman.\n\n"
     "1) Kinoni shu yerga <b>fayl qilib</b> yuboring yoki kanalingizdan forward qiling (2 GB gacha).\n"
-    "2) Kino nomini va kodini yozasiz.\n"
+    + ("2) Kino nomini va kodini yozasiz.\n" if CODE_ENABLED else "2) Kino nomini yozasiz.\n") +
     "3) Men hikoya matnini yozib beraman — uni o‘qib, <b>ovozli xabar</b> yuborasiz.\n"
     "4) Sahnalarni qirqib, ovozingiz bilan tayyor videoni yuboraman.\n\n"
     "🎞 Ovozsiz video kerak bo‘lsa — matn tagidagi «Oddiy video» tugmasi: kinoning eng qiziq sahnasini "
@@ -1206,8 +1209,9 @@ WELCOME = (
     "🤖 Ovozni o‘zingiz yozmasangiz, matn tagidagi «ElevenLabs ovozida o‘qit» tugmasini bosing (/ovoz — diktor).\n"
     "📖 Manga-video: /manga — manga sahifalarini yuborasiz, matnni o‘zingiz yozasiz, men panellarni qirqib, "
     "subtitrli vertikal video yasayman.\n\n"
-    "Buyruqlar: /manga — manga-video, /uzunlik — video uzunligi, /musiqa — qo‘shiqlar ro‘yxati, /kod 125 — kodni "
-    "o‘zgartirish, /bekor — joriy ishni to‘xtatish."
+    "Buyruqlar: /manga — manga-video, /uzunlik — video uzunligi, /musiqa — qo‘shiqlar ro‘yxati, "
+    + ("/kod 125 — kodni o‘zgartirish, " if CODE_ENABLED else "") +
+    "/bekor — joriy ishni to‘xtatish."
 )
 
 
@@ -1236,6 +1240,8 @@ async def cmd_cancel(m: Message):
 
 @dp.message(Command("kod"))
 async def cmd_code(m: Message, command: CommandObject):
+    if not CODE_ENABLED:
+        return await m.answer("Kino kodi o‘chirilgan — videoga yozilmaydi va aytilmaydi.")
     job = JOBS.get(m.from_user.id)
     if not job:
         return await m.answer("Avval kinoni yuboring 🎬")
@@ -1512,7 +1518,8 @@ async def on_kind(c: CallbackQuery):
     other = {t.lower() for t in (BASE_TAGS if job.kind == "anime" else ANIME_TAGS).split()}
     job.tags = clean_tags([t for t in job.tags if t.lower() not in other], job)
     asyncio.create_task(remember_job(job))
-    await c.answer(f"Endi videoda «{code_label(job)}» deb yoziladi", show_alert=False)
+    await c.answer(f"Endi videoda «{code_label(job)}» deb yoziladi" if code_label(job)
+                   else ("Anime" if job.kind == "anime" else "Kino"), show_alert=False)
     if c.message and c.message.reply_markup:
         rows = [[(b.text, b.callback_data) for b in row] for row in c.message.reply_markup.inline_keyboard]
         rows = [[kind_button(job) if d == "kind" else (t, d) for t, d in row] for row in rows]
@@ -1680,7 +1687,7 @@ async def on_startup():
         ELEVEN_STATUS = ("ishlaydi ✅ " if ok else "xato: ") + info
         log.info("ElevenLabs: %s", ELEVEN_STATUS)
     try:
-        await bot.set_my_commands([
+        await bot.set_my_commands([c for c in [
             BotCommand(command="start", description="Yo‘riqnoma"),
             BotCommand(command="manga", description="Manga sahifalaridan video yasash"),
             BotCommand(command="bekor", description="Joriy ishni to‘xtatish"),
@@ -1688,7 +1695,7 @@ async def on_startup():
             BotCommand(command="musiqa", description="Qo‘shiqlar ro‘yxati"),
             BotCommand(command="uzunlik", description="Video uzunligi (1–3 daqiqa)"),
             BotCommand(command="ovoz", description="ElevenLabs diktorini tanlash"),
-        ])
+        ] if CODE_ENABLED or c.command != "kod"])
     except Exception as e:
         log.warning("set_my_commands: %r", e)
     try:
