@@ -1,0 +1,38 @@
+name: Ovozni olish
+on:
+  push:
+    branches: [media]
+    paths:
+      - 'ruxsizlar-34/ovoz.txt'
+      - '.github/workflows/ovoz.yml'
+permissions:
+  contents: write
+jobs:
+  olish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ovoz fayllarini yuklab olish
+        shell: bash
+        run: |
+          set +e
+          D=ruxsizlar-34/ovoz
+          mkdir -p "$D"
+          : > "$D/log.txt"
+          i=0
+          while IFS= read -r url || [ -n "$url" ]; do
+            [ -z "$url" ] && continue
+            n=$(printf '%02d' "$i")
+            res=$(curl -sSL --retry 4 --retry-delay 3 --max-time 90 -A "Mozilla/5.0" -o "$D/$n.bin" -w '%{http_code} %{content_type} %{size_download}' "$url" 2>&1)
+            echo "$n $res | $(file -b "$D/$n.bin" 2>/dev/null | cut -c1-70)" >> "$D/log.txt"
+            i=$((i+1))
+          done < ruxsizlar-34/ovoz.txt
+          cat "$D/log.txt"
+      - name: Saqlash
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add ruxsizlar-34/ovoz
+          git commit -m "Ovoz fayllari (Blox lab, Algieba)" || exit 0
+          git push origin HEAD:media
