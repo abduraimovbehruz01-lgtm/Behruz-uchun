@@ -16,6 +16,9 @@ WAIT_MAX = float(os.environ.get("GEMINI_WAIT_MAX", "600"))  # hamma modellar ban
 
 BASE = os.environ.get("GEMINI_BASE", "https://generativelanguage.googleapis.com").rstrip("/")
 DEFAULT_MODELS = "gemini-3.8-flash,gemini-flash-latest,gemini-3.5-flash,gemini-4-hydrogen,gemini-3.5-flash-lite,gemini-flash-lite-latest"
+# Kino janrlari (qo'shiq tanlash uchun) — qo'shiqlarning «mos» janrlari ham shu ro'yxatdan
+GENRES = ["ujas", "triller", "drama", "jangari", "fantastika", "komediya", "romantik", "detektiv", "sarguzasht",
+          "multfilm", "tarixiy"]
 SAFETY = [{"category": c, "threshold": "BLOCK_NONE"} for c in (
     "HARM_CATEGORY_HARASSMENT", "HARM_CATEGORY_HATE_SPEECH",
     "HARM_CATEGORY_SEXUALLY_EXPLICIT", "HARM_CATEGORY_DANGEROUS_CONTENT")]
@@ -131,9 +134,28 @@ SCRIPT_SCHEMA = {
         "izoh": {"type": "STRING"},
         "heshteglar": {"type": "ARRAY", "items": {"type": "STRING"}},
         "turi": {"type": "STRING", "enum": ["kino", "anime"]},
+        "janr": {"type": "ARRAY", "items": {"type": "STRING", "enum": GENRES}},
+        "kayfiyat": {"type": "STRING"},
     },
-    "required": ["nomi", "jumlalar", "izoh", "heshteglar", "turi"],
+    "required": ["nomi", "jumlalar", "izoh", "heshteglar", "turi", "janr", "kayfiyat"],
 }
+
+GENRE_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {
+        "janr": {"type": "ARRAY", "items": {"type": "STRING", "enum": GENRES}},
+        "kayfiyat": {"type": "STRING"},
+    },
+    "required": ["janr", "kayfiyat"],
+}
+
+GENRE_RULES = (
+    "- \"janr\": 1–3 genres of this story from the list, the main genre first: " + ", ".join(GENRES) + ". "
+    "(ujas = horror, triller = thriller/suspense, jangari = action, fantastika = sci-fi/fantasy, "
+    "detektiv = crime/mystery, sarguzasht = adventure, multfilm = animation for kids/family, tarixiy = historical/war);\n"
+    "- \"kayfiyat\": the mood the background music of this video should have, 2–4 Uzbek words "
+    "(e.g. «qo‘rqinchli, sirli», «tarang, qorong‘i», «epik, jo‘shqin», «g‘amgin, iliq», «quvnoq, yengil»)."
+)
 
 
 def scene_prompt(name, k, n, start, length):
@@ -200,8 +222,9 @@ def script_prompt(name, duration, moments, variant=0, target_sec=120, summary=""
         "reveals which movie it is; no hashtags here.\n"
         "- \"heshteglar\": 10–14 popular hashtags for this video (genre and mood, in Uzbek and English, e.g. "
         "#qorqinchli #horror #triller #drama). No hashtags with the movie title, actors or year.\n"
-        "- \"turi\": \"anime\" if this is a Japanese anime (animation), otherwise \"kino\"."
-        f"{extra}"
+        "- \"turi\": \"anime\" if this is a Japanese anime (animation), otherwise \"kino\".\n"
+        + GENRE_RULES
+        + f"{extra}"
     )
 
 
@@ -422,6 +445,18 @@ class Gemini:
             res.append({"start": round(a, 2), "end": round(b, 2), "nima": str(it.get("nima") or "").strip(),
                         "izoh": str(it.get("izoh") or "").strip()})
         return res
+
+    async def detect_genre(self, session, title, text):
+        """Hikoya janri va qo'shiq kayfiyatini aniqlaydi. Qaytaradi (janrlar ro'yxati, kayfiyat)."""
+        prompt = ((f"Title: «{title}».\n" if title else "")
+                  + f"Story / narration:\n{(text or '')[:6000]}\n\n"
+                  "Determine the genre of this story to choose fitting background music for a short video about it. "
+                  "If you know this title, use what you know about it. Answer in Uzbek where text is asked:\n"
+                  + GENRE_RULES)
+        data = await self.generate_json(session, [{"text": prompt}], GENRE_SCHEMA, temperature=0.2, timeout=90,
+                                        max_wait=45)
+        genres = [g for g in (data.get("janr") or []) if g in GENRES]
+        return list(dict.fromkeys(genres))[:3], str(data.get("kayfiyat") or "").strip()[:60]
 
     async def write_script(self, session, name, duration, moments, variant=0, target_sec=120, summary="",
                            characters=None, too_short=0):

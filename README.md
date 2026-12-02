@@ -16,7 +16,15 @@ Telegram bot: kinoni yuborasiz → bot 1 daqiqalik o‘zbekcha hikoya matnini yo
 
 Matnni o‘zgartirmoqchi bo‘lsangiz, yangi matnni yozib yuborasiz. «🔄 Boshqa matn» tugmasi boshqa variant yozdiradi. Yangi ovoz yuborsangiz, video qaytadan yig‘iladi.
 
-Buyruqlar: `/start`, `/bekor`, `/kod 125`.
+Buyruqlar: `/start`, `/bekor`, `/musiqa`, `/janr`, `/uzunlik`, `/manga`.
+
+## Qo‘shiq tanlash (janrga mos, takrorlanmaydi)
+
+1. Gemini hikoya matnini yozayotganda kinoning janrini (1–3 ta: ujas, triller, drama, jangari, fantastika, komediya, romantik, detektiv, sarguzasht, multfilm, tarixiy) va qo‘shiq qanday kayfiyatda bo‘lishi kerakligini ham aytadi. Matn yozilmagan bo‘lsa (masalan, faqat oddiy video), janr alohida so‘raladi. Manga-videoda janr matndan aniqlanadi.
+2. Har qo‘shiq qo‘shilganda Gemini uni eshitib, qaysi janrdagi kinolarga mosligini belgilaydi. Janri aniqlanmagan eski qo‘shiqlar fonda o‘zi qayta tahlil qilinadi. Noto‘g‘ri chiqsa: `/janr 3 ujas triller` (3 — `/musiqa` ro‘yxatidagi raqam).
+3. Tanlash: avval janrga eng mos qo‘shiqlar olinadi, ulardan oxirgi videolarda (qo‘shiqlar soniga qarab 1–6 ta) ishlatilganlari chiqarib tashlanadi, qolganlaridan eng uzoq vaqt ishlatilmagan 3 tasi orasidan Gemini kayfiyatga eng mosini tanlaydi. Mos qo‘shiqlar hammasi yaqinda ishlatilgan bo‘lsa — yaqin janrdagisi (qo‘rqinchliga triller kabi) olinadi; umuman mos kelmaydigani (qo‘rqinchliga kulgili) qo‘yilmaydi.
+4. Bitta kinoning hamma variantlarida (1:1, 9:16, oddiy video, yangi ovoz) o‘sha qo‘shiq qoladi. «🎵 Boshqa qo‘shiq» har bosishda shu kino uchun hali sinalmagan, janrga eng mos qo‘shiqni beradi; hammasi sinalgach — yana boshidan.
+5. Tayyor video izohida janr va qo‘shiq ko‘rsatiladi: «🎭 Janr: ujas, triller», «🎵 Musiqa: … — qo‘rqinchli, sirli».
 
 ## Oddiy video (ovozsiz, musiqali)
 

@@ -59,6 +59,10 @@ class Sess:
     out: str | None = None
     music_id: str | None = None
     no_music: bool = False
+    genres: list = field(default_factory=list)       # manga janri (qo'shiq tanlash uchun)
+    mood: str = ""
+    music_tried: list = field(default_factory=list)  # shu video uchun sinab ko'rilgan qo'shiqlar
+    genre_tried: bool = False
     last: float = field(default_factory=time.time)
     refresh_task: asyncio.Task | None = None
     last_user_mid: int | None = None
@@ -710,31 +714,44 @@ async def send_voice_text(s):
 # ---------------------------------------------------------------- yasash
 
 async def pick_music(s, other=False):
-    """Qo'shiq tanlaydi (kutubxona bo'sh/o'chirilgan bo'lsa — None). Xato videoni to'xtatmaydi."""
+    """Qo'shiq tanlaydi: manga janriga mos va oxirgi videolarda ishlatilmaganlardan (kutubxona bo'sh/o'chirilgan
+    bo'lsa — None). Xato videoni to'xtatmaydi."""
     if s.no_music:
         return None
     try:
         lib = await D.music.load(D.bot, s.chat_id, D.work_dir)
         if lib.get("off") or not lib.get("songs"):
             return None
+        if getattr(D, "retag", None):
+            D.retag(s.chat_id, lib)
+        text = " ".join(t for t in (s.texts or []) if t)
+        if not s.genres and not s.genre_tried and text and D.gem is not None:
+            s.genre_tried = True
+            s.genres, s.mood = await D.music.detect_genre(D.gem, D.http(), "manga", text)
         song = D.music.find(lib, s.music_id) if (s.music_id and not other) else None
         if song is None:
             if other and s.music_id:
-                song = D.music.next_other(lib, s.music_id)
+                if s.music_id not in s.music_tried:
+                    s.music_tried.append(s.music_id)
+                song = D.music.next_match(lib, s.genres, s.mood, s.music_tried)
+                if song is None and len(lib.get("songs") or []) > 1:   # hammasi sinab ko'rildi — yana boshidan
+                    s.music_tried = [s.music_id]
+                    song = D.music.next_match(lib, s.genres, s.mood, s.music_tried)
             if song is None:
-                text = " ".join(t for t in (s.texts or []) if t)
-                song = await D.music.pick(D.gem, D.http(), lib, "manga", text)
+                song = await D.music.pick(D.gem, D.http(), lib, "manga", text, genres=s.genres, mood=s.mood)
             if not song:
                 return None
             s.music_id = song["id"]
-            song["used"] = int(song.get("used", 0)) + 1
-            lib["last"] = song["id"]
+            if song["id"] not in s.music_tried:
+                s.music_tried.append(song["id"])
+            D.music.record_use(lib, song)
             D.music.save_soon(D.bot, s.chat_id)
+            log.info("manga qo'shiq: %s | janr: %s", song.get("name"), ",".join(s.genres) or "?")
         path = await D.music.fetch(D.bot, D.big, song, D.music_dir)
         if await D.music.ensure_best(path, song, D.music_dir):
             D.music.save_soon(D.bot, s.chat_id)
         return {"path": path, "start": D.music.music_start(song), "name": song.get("name", "qo‘shiq"),
-                "rms": float(song.get("rms", -20))}
+                "desc": D.music.short_desc(song), "rms": float(song.get("rms", -20))}
     except Exception as e:
         log.warning("manga musiqa qo'shilmadi: %r", e)
         return None
@@ -908,8 +925,10 @@ async def finish(s, st=None, other=False):
         note = f"✅ Manga-video tayyor ({fmt_sec(s.total)})\n🎞 Panellar: {len(s.panels)}"
         if voiced:
             note += f"\n🎙 Ovoz: {esc(s.voice_name)}"
+        if s.genres:
+            note += f"\n🎭 Janr: {esc(', '.join(s.genres))}"
         if mus:
-            note += f"\n🎵 Qo‘shiq: {esc(mus['name'])}"
+            note += f"\n🎵 Qo‘shiq: {esc(mus['name'] + (' — ' + mus['desc'] if mus.get('desc') else ''))}"
         if not voiced:
             note += "\n\n🎤 Ovozli qilish uchun audioni (Blox lab yoki o‘z ovozingiz) shu yerga yuboring."
         rows = []

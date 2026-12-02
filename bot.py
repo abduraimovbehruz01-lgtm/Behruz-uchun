@@ -119,6 +119,10 @@ class Job:
     music_id: str | None = None
     music_name: str = ""
     no_music: bool = False
+    genres: list = field(default_factory=list)         # kino janrlari (qo'shiq tanlash uchun), asosiysi birinchi
+    mood: str = ""                                     # qo'shiq qanday kayfiyatda bo'lishi kerak (Gemini aytgan)
+    music_tried: list = field(default_factory=list)    # shu kino uchun sinab ko'rilgan qo'shiqlar («Boshqa qo'shiq»)
+    genre_tried: bool = False                          # janr alohida so'ralganmi (Gemini band bo'lsa qayta so'ramaymiz)
     busy: str | None = None
     task: asyncio.Task | None = None
     last: float = field(default_factory=time.time)
@@ -297,6 +301,10 @@ def build_script(job, res):
     job.title = (res.get("nomi") or job.name or "").strip()
     if not job.kind_manual and res.get("turi") in CODE_LABEL:
         job.kind = res["turi"]
+    genres = music.clean_genres(res.get("janr"))
+    if genres:
+        job.genres = genres
+        job.mood = str(res.get("kayfiyat") or "").strip()[:60]
     job.caption = hide_title((res.get("izoh") or "").strip(), job)
     job.tags = clean_tags(res.get("heshteglar") or [], job)
     if spoken_end_text(job):
@@ -391,6 +399,8 @@ async def remember_job(job):
                 "name": job.name, "code": job.code, "t": int(time.time())}
         if job.moments:  # Gemini topgan lahzalar — davom ettirishda kinoni qayta eshittirish shart emas
             meta.update(moments=job.moments, summary=job.summary, characters=job.characters)
+        if job.genres:
+            meta.update(genres=job.genres, mood=job.mood)
         if job.script:  # matn ham saqlanadi — davom ettirishda Gemini qayta ishlamaydi
             meta.update(script=job.script, moments=job.moments, summary=job.summary, characters=job.characters,
                         title=job.title, caption=job.caption, tags=job.tags, target_sec=job.target_sec,
@@ -418,6 +428,7 @@ async def resume_job(uid, chat_id):
     job = Job(uid=uid, chat_id=chat_id, dir=d, msg_id=meta["msg_id"], file_id=meta.get("file_id", ""),
               size=int(meta.get("size") or 0), file_name=meta.get("file_name") or "kino.mp4",
               name=meta.get("name"), code=meta.get("code"))
+    job.genres, job.mood = list(meta.get("genres") or []), meta.get("mood") or ""
     if meta.get("moments"):
         job.moments = meta["moments"]
         job.summary, job.characters = meta.get("summary") or "", meta.get("characters") or []
@@ -563,7 +574,10 @@ async def analyse(job):
 
 async def send_script(job):
     body = "\n\n".join(esc(s["matn"]) for s in job.script)
-    title = f"🎬 <b>{esc(job.title)}</b>\n\n" if job.title else ""
+    title = f"🎬 <b>{esc(job.title)}</b>\n" if job.title else ""
+    if job.genres:
+        title += f"🎭 Janr: {esc(', '.join(job.genres))} — qo‘shiq shunga mos tanlanadi\n"
+    title += "\n" if title else ""
     text = (f"{title}🎙 <b>Shu matnni o‘qib, ovozli xabar yuboring:</b>\n\n{body}\n\n"
             "💡 <i>Har gapdan keyin bir lahza to‘xtab o‘qing — sahnalar ovozga aniq mos tushadi. "
             "Matnni o‘zgartirmoqchi bo‘lsangiz, o‘zgartirilgan matnni yozib yuboring.</i>")
@@ -698,7 +712,7 @@ async def finish(job, layout, st=None):
                 await video.final_mux(job.concat, job.bg, job.voice, tm["vs"], tm["ve"], tm["total"], sq, tm["level"],
                                       music=mus, size=job.out_px)
                 job.square = sq
-                job.music_name = mus["name"] if mus else ""
+                job.music_name = music_label(mus)
             out, w, h = job.square, job.out_px, job.out_px
             if layout == "vertical":
                 out = os.path.join(job.dir, "kino_9x16.mp4")
@@ -709,6 +723,8 @@ async def finish(job, layout, st=None):
             log.info("yakuniy %s %.0fs", layout, time.time() - t0)
         job.layout = layout
         note = "✅ Tayyor!"
+        if job.genres:
+            note += f"\n🎭 Janr: {esc(', '.join(job.genres))}"
         if job.music_name:
             note += f"\n🎵 Musiqa: {esc(job.music_name)}"
         note += "\n🎙 Boshqa ovoz yuborsangiz — qayta yig‘aman.\n✏️ Matnni o‘zgartirish uchun yangi matnni yozing."
@@ -917,7 +933,7 @@ async def finish_plain(job, layout, st=None):
             if not (p.get("square") and os.path.exists(p["square"])):
                 sq = os.path.join(job.dir, "oddiy_1x1.mp4")
                 await video.plain_mux(p["concat"], p["bg"], p["total"], sq, music=mus, size=job.out_px)
-                p["square"], p["music_name"] = sq, (mus["name"] if mus else "")
+                p["square"], p["music_name"] = sq, music_label(mus)
             out, w, h = p["square"], job.out_px, job.out_px
             if layout == "vertical":
                 out = os.path.join(job.dir, "oddiy_9x16.mp4")
@@ -929,6 +945,8 @@ async def finish_plain(job, layout, st=None):
         job.layout = layout
         a, b = p["scene"]
         note = f"✅ Oddiy video tayyor ({fmt_sec(p['total'])})\n🎞 Sahna: {gemini.fmt_ts(a)} – {gemini.fmt_ts(b)}"
+        if job.genres:
+            note += f"\n🎭 Janr: {esc(', '.join(job.genres))}"
         if p.get("music_name"):
             note += f"\n🎵 Qo‘shiq: {esc(p['music_name'])}"
         other = ("📐 9:16 (Reels)", "v916:p") if layout == "square" else ("⬛ 1:1", "v11:p")
@@ -978,28 +996,63 @@ def len_label(sec):
 
 # ---------------- Musiqa ----------------
 
+def music_label(mus):
+    """«Qo'shiq nomi — kayfiyati» (qo'shiqsiz bo'lsa — bo'sh)."""
+    if not mus:
+        return ""
+    return mus["name"] + (f" — {mus['desc']}" if mus.get("desc") else "")
+
+
+def start_retag(chat_id, lib):
+    """Janri aniqlanmagan qo'shiqlar bo'lsa — ularni fonda tahlil qildiradi (keyingi videolar uchun)."""
+    if GEMINI_API_KEY and music.untagged(lib):
+        asyncio.create_task(music.retag(bot, BIG, gem, HTTP, lib, chat_id, MUSIC_DIR, MUSIC_SEM))
+
+
+async def job_genre(job):
+    """Kino janri va qo'shiq kayfiyati: matn yozilganda Gemini aytgan; bo'lmasa — bir marta alohida so'raladi."""
+    if job.genres or job.genre_tried:
+        return job.genres, job.mood
+    job.genre_tried = True
+    text = job.summary or " ".join(m.get("voqea", "") for m in (job.moments or [])[:60])
+    if not text and job.script:
+        text = " ".join(s["matn"] for s in job.script)
+    genres, mood = await music.detect_genre(gem, HTTP, job.title or job.name or "", text)
+    if genres:
+        job.genres, job.mood = genres, mood
+        asyncio.create_task(remember_job(job))
+    return job.genres, job.mood
+
+
 async def ensure_music(job, text=None):
-    """Videoga musiqa tanlaydi (kutubxona bo'sh yoki o'chirilgan bo'lsa — musiqasiz). Xato videoni to'xtatmaydi."""
+    """Videoga qo'shiq tanlaydi: kino janriga mos va oxirgi videolarda ishlatilmaganlardan (kutubxona bo'sh yoki
+    o'chirilgan bo'lsa — qo'shiqsiz). Bitta kinoning hamma variantlarida o'sha qo'shiq qoladi. Xato videoni to'xtatmaydi."""
     if job.no_music:
         return None
     try:
         lib = await music.load(bot, job.chat_id, WORK_DIR)
         if lib.get("off") or not lib.get("songs"):
             return None
+        start_retag(job.chat_id, lib)
         song = music.find(lib, job.music_id) if job.music_id else None
         if song is None:
+            genres, mood = await job_genre(job)
             text = text or " ".join(s["matn"] for s in (job.script or []))
-            song = await music.pick(gem, HTTP, lib, job.title or job.name or "", text)
+            song = await music.pick(gem, HTTP, lib, job.title or job.name or "", text, genres=genres, mood=mood)
             if not song:
                 return None
             job.music_id = song["id"]
-            song["used"] = int(song.get("used", 0)) + 1
-            lib["last"] = song["id"]
+            if song["id"] not in job.music_tried:
+                job.music_tried.append(song["id"])
+            music.record_use(lib, song)
             music.save_soon(bot, job.chat_id)
+            log.info("qo'shiq: %s | kino janri: %s, kayfiyat: %s | qo'shiq janri: %s", song.get("name"),
+                     ",".join(genres) or "?", mood or "?", ",".join(music.song_genres(song)) or "?")
         path = await music.fetch(bot, BIG, song, MUSIC_DIR)
         if await music.ensure_best(path, song, MUSIC_DIR):
             music.save_soon(bot, job.chat_id)
         return {"path": path, "start": music.music_start(song), "name": song.get("name", "qo‘shiq"),
+                "desc": music.short_desc(song),
                 "gain_db": music.TARGET_RMS - float(song.get("rms", -20)), "rms": float(song.get("rms", -20))}
     except Exception as e:
         log.warning("musiqa qo'shilmadi: %r", e)
@@ -1034,8 +1087,11 @@ async def add_song(chat_id, a):
             song = {**a, **info, "used": 0}
             lib.setdefault("songs", []).append(song)
             music.save_soon(bot, chat_id)
-            mood = music.describe(song) or "aniqlanmadi (Gemini band edi), lekin qo‘shiq saqlandi"
-            await st.set(f"✅ Saqlandi: <b>{esc(song['name'])}</b>\n🎭 {esc(mood)}\n"
+            g = music.song_genres(song)
+            extra = "; ".join(x for x in (song.get("kayfiyat"), song.get("janr"), song.get("temp")) if x)
+            about = (f"🎭 Mos janrlar: {esc(', '.join(g))}" + (f"\n🎶 {esc(extra)}" if extra else "") if g else
+                     "🎭 Janri hozir aniqlanmadi (Gemini band edi) — keyinroq o‘zim qayta aniqlayman")
+            await st.set(f"✅ Saqlandi: <b>{esc(song['name'])}</b>\n{about}\n"
                          f"Jami: {len(lib['songs'])} ta qo‘shiq. /musiqa — ro‘yxat", force=True)
         except Exception as e:
             log.exception("qo'shiq xato")
@@ -1195,7 +1251,7 @@ async def tts_job(job):
 # Manga-video (/manga): handlerlari kino oqimidan OLDIN ro'yxatdan o'tadi, lekin faqat /manga seansi ochiq bo'lsagina ishlaydi
 mangabot.setup(bot=bot, dp=dp, allowed=allowed, short_err=short_err, work_dir=WORK_DIR, music_dir=MUSIC_DIR,
                music=music, gem=gem, http=lambda: HTTP, heavy=HEAVY, big=BIG,
-               eleven=eleven, gemini=gemini, eleven_key=ELEVEN_KEY)
+               eleven=eleven, gemini=gemini, eleven_key=ELEVEN_KEY, retag=start_retag)
 
 WELCOME = (
     "Salom! 🎬 Men kinodan 1 daqiqalik qisqa hikoya-video yasayman.\n\n"
@@ -1205,11 +1261,13 @@ WELCOME = (
     "4) Sahnalarni qirqib, ovozingiz bilan tayyor videoni yuboraman.\n\n"
     "🎞 Ovozsiz video kerak bo‘lsa — matn tagidagi «Oddiy video» tugmasi: kinoning eng qiziq sahnasini "
     "(45–120 soniya) effektsiz kesib, mos qo‘shiq bilan yasayman.\n"
-    "🎵 Qo‘shiq (mp3) yuborsangiz, saqlab qo‘yaman va har videoga mosini o‘zim tanlayman.\n"
+    "🎵 Qo‘shiq (mp3) yuborsangiz, saqlab qo‘yaman va har videoga kino janriga mosini o‘zim tanlayman — "
+    "bitta qo‘shiq ketma-ket videolarda takrorlanmaydi.\n"
     "🤖 Ovozni o‘zingiz yozmasangiz, matn tagidagi «ElevenLabs ovozida o‘qit» tugmasini bosing (/ovoz — diktor).\n"
     "📖 Manga-video: /manga — manga sahifalarini yuborasiz, men panellarni qirqaman, Gemini har panelga "
     "o‘zbekcha matn yozadi va subtitrli vertikal video yasayman.\n\n"
     "Buyruqlar: /manga — manga-video, /uzunlik — video uzunligi, /musiqa — qo‘shiqlar ro‘yxati, "
+    "/janr — qo‘shiq janrini to‘g‘rilash, "
     + ("/kod 125 — kodni o‘zgartirish, " if CODE_ENABLED else "") +
     "/bekor — joriy ishni to‘xtatish."
 )
@@ -1369,21 +1427,68 @@ async def cmd_music(m: Message):
     await show_music(m.chat.id)
 
 
+def song_line(i, x):
+    g = music.song_genres(x)
+    mood = (x.get("kayfiyat") or "").strip()
+    return (f"{i + 1}. <b>{esc(x['name'])}</b> — 🎭 {esc(', '.join(g)) if g else 'janri aniqlanmagan'}"
+            + (f" · {esc(mood)}" if mood else "") + f" ({x.get('used', 0)} marta)")
+
+
 async def show_music(chat_id):
     lib = await music.load(bot, chat_id, WORK_DIR)
     songs = lib.get("songs") or []
     if not songs:
         return await bot.send_message(chat_id, "🎵 Hali qo‘shiq yo‘q.\nQo‘shiq (mp3) faylini shu yerga yuboring — "
-                                               "saqlab qo‘yaman va har videoga mosini o‘zim tanlayman.")
-    lines = [f"{i + 1}. <b>{esc(x['name'])}</b> — {esc(music.describe(x) or 'tavsif yo‘q')} "
-             f"({x.get('used', 0)} marta)" for i, x in enumerate(songs[:60])]
+                                               "saqlab qo‘yaman va har videoga kino janriga mosini o‘zim tanlayman.")
+    start_retag(chat_id, lib)
+    lines, size = [], 0
+    for i, x in enumerate(songs[:60]):
+        ln = song_line(i, x)
+        if size + len(ln) > 3000:
+            lines.append(f"… va yana {len(songs[:60]) - i} ta")
+            break
+        lines.append(ln)
+        size += len(ln) + 1
     state = "🔇 o‘chirilgan" if lib.get("off") else "🔊 yoqilgan"
     rows = [[(f"🗑 {i + 1}", f"mdel:{x['id']}") for i, x in enumerate(songs[j:j + 5], start=j)]
             for j in range(0, min(len(songs), 60), 5)]
     rows.append([("🔊 Musiqani yoqish" if lib.get("off") else "🔇 Musiqani o‘chirish", "mtoggle")])
-    text = (f"🎵 <b>Musiqalar</b> ({len(songs)} ta), musiqa {state}\n\n" + "\n".join(lines)
-            + "\n\n🗑 — o‘chirish. Yangi qo‘shiq qo‘shish uchun faylni yuboring.")
-    await bot.send_message(chat_id, text[:4000], reply_markup=kb(*rows))
+    bare = len(music.untagged(lib)) if GEMINI_API_KEY else 0
+    text = (f"🎵 <b>Musiqalar</b> ({len(songs)} ta), musiqa {state}\n"
+            "Har videoga kino janriga mos, oxirgi videolarda ishlatilmagan qo‘shiq tanlanadi.\n\n"
+            + "\n".join(lines)
+            + "\n\n🗑 — o‘chirish. Yangi qo‘shiq qo‘shish uchun faylni yuboring."
+            + "\n🎭 Janrni o‘zingiz to‘g‘rilash: <code>/janr 3 ujas triller</code>"
+            + (f"\n⏳ {bare} ta qo‘shiqning janri hozir aniqlanyapti." if bare else ""))
+    await bot.send_message(chat_id, text, reply_markup=kb(*rows))
+
+
+@dp.message(Command("janr"))
+async def cmd_genre(m: Message, command: CommandObject):
+    """Qo'shiq janrini qo'lda belgilash: /janr 3 ujas triller."""
+    if not allowed(m.from_user.id):
+        return
+    lib = await music.load(bot, m.chat.id, WORK_DIR)
+    songs = lib.get("songs") or []
+    args = (command.args or "").replace(",", " ").split()
+    usage = ("🎭 Qo‘shiq janrini o‘zingiz belgilash: <code>/janr 3 ujas triller</code>\n"
+             "(3 — /musiqa ro‘yxatidagi raqam)\n\nJanrlar: " + ", ".join(gemini.GENRES))
+    if not args or not args[0].isdigit():
+        return await m.answer(usage)
+    k = int(args[0]) - 1
+    if not 0 <= k < len(songs):
+        return await m.answer(f"Bunday raqamli qo‘shiq yo‘q (jami {len(songs)} ta). Ro‘yxat: /musiqa")
+    song = songs[k]
+    if len(args) == 1:
+        g = music.song_genres(song)
+        return await m.answer(f"🎵 <b>{esc(song['name'])}</b>\n🎭 Janri: {esc(', '.join(g)) if g else 'aniqlanmagan'}"
+                              f"\n\n{usage}")
+    g = music.clean_genres(args[1:], limit=4)
+    if not g:
+        return await m.answer("Janr tushunilmadi.\n\n" + usage)
+    song["mos"] = g
+    music.save_soon(bot, m.chat.id, delay=0.5)
+    await m.answer(f"✅ <b>{esc(song['name'])}</b> — 🎭 {esc(', '.join(g))}\nEndi shu janrdagi kinolarga qo‘yiladi.")
 
 
 @dp.message(F.text & ~F.text.startswith("/"))
@@ -1461,6 +1566,7 @@ async def on_music_button(c: CallbackQuery):
         song = music.find(lib, sid)
         if song:
             lib["songs"].remove(song)
+            lib["recent"] = [x for x in lib.get("recent") or [] if x != sid]
             await bot.send_message(chat_id, f"🗑 O‘chirildi: {esc(song['name'])}")
     music.save_soon(bot, chat_id, delay=0.5)
     await show_music(chat_id)
@@ -1582,11 +1688,17 @@ async def on_music_choice(c: CallbackQuery):
         job.no_music, job.music_id = False, None
     else:
         lib = await music.load(bot, job.chat_id, WORK_DIR)
-        song = music.next_other(lib, job.music_id)
+        if job.music_id and job.music_id not in job.music_tried:
+            job.music_tried.append(job.music_id)
+        genres, mood = await job_genre(job)
+        song = music.next_match(lib, genres, mood, job.music_tried)
+        if not song and len(lib.get("songs") or []) > 1:   # hammasi sinab ko'rildi — yana boshidan
+            job.music_tried = [job.music_id] if job.music_id else []
+            song = music.next_match(lib, genres, mood, job.music_tried)
         if not song:
             return await bot.send_message(job.chat_id, "Ro‘yxatda boshqa qo‘shiq yo‘q. Yangi qo‘shiq yuboring 🎵")
-        song["used"] = int(song.get("used", 0)) + 1
-        lib["last"] = song["id"]
+        music.record_use(lib, song)
+        job.music_tried.append(song["id"])
         music.save_soon(bot, job.chat_id)
         job.no_music, job.music_id = False, song["id"]
     if plain:
@@ -1693,6 +1805,7 @@ async def on_startup():
             BotCommand(command="bekor", description="Joriy ishni to‘xtatish"),
             BotCommand(command="kod", description="Kino kodini o‘zgartirish"),
             BotCommand(command="musiqa", description="Qo‘shiqlar ro‘yxati"),
+            BotCommand(command="janr", description="Qo‘shiq janrini to‘g‘rilash"),
             BotCommand(command="uzunlik", description="Video uzunligi (1–3 daqiqa)"),
             BotCommand(command="ovoz", description="ElevenLabs diktorini tanlash"),
         ] if CODE_ENABLED or c.command != "kod"])

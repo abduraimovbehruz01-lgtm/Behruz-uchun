@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import random
+import time
 import wave
 
 import numpy as np
@@ -31,7 +32,7 @@ MOOD_SCHEMA = {
         "kayfiyat": {"type": "STRING"},
         "janr": {"type": "STRING"},
         "temp": {"type": "STRING"},
-        "mos": {"type": "ARRAY", "items": {"type": "STRING"}},
+        "mos": {"type": "ARRAY", "items": {"type": "STRING", "enum": gemini.GENRES}},
         "eng_qiziq": {"type": "STRING"},
     },
     "required": ["kayfiyat", "janr", "temp", "mos", "eng_qiziq"],
@@ -49,8 +50,10 @@ MOOD_PROMPT = (
     "romantik, sokin);\n"
     "- \"janr\": music genre in 1–3 words;\n"
     "- \"temp\": sekin, o‘rta or tez;\n"
-    "- \"mos\": 2–5 movie genres it fits (ujas, triller, drama, jangari, fantastika, komediya, romantik, detektiv, "
-    "sarguzasht, multfilm, tarixiy);\n"
+    "- \"mos\": 1–4 movie genres whose videos this track fits best, from the list: ujas (horror), triller "
+    "(thriller), drama, jangari (action), fantastika (sci-fi/fantasy), komediya (comedy), romantik (romance), detektiv "
+    "(crime/mystery), sarguzasht (adventure), multfilm (animation/family), tarixiy (historical/war). Be strict: "
+    "a scary dark track is ujas/triller, not komediya;\n"
     "- \"eng_qiziq\": the timestamp (M:SS from the start of this file) where the most memorable, catchy or powerful "
     "part begins — the chorus, the drop or the climax."
 )
@@ -180,6 +183,8 @@ async def analyse(gem, http, path, workdir, key):
     info = {"dur": round(dur, 1), "rms": round(rms_db, 1), "start": start, "best": best}
     clip = os.path.join(workdir, f"m_{key}.mp3")
     try:
+        if gem is None:
+            raise RuntimeError("Gemini ulanmagan")
         await video.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-t", "360", "-i", wav,
                          "-ac", "1", "-ar", "16000", "-c:a", "libmp3lame", "-b:a", "32k", clip], timeout=300)
         up = await gem.upload(http, clip, "audio/mpeg")
@@ -193,7 +198,7 @@ async def analyse(gem, http, path, workdir, key):
             "kayfiyat": str(data.get("kayfiyat") or "")[:60],
             "janr": str(data.get("janr") or "")[:40],
             "temp": str(data.get("temp") or "")[:12],
-            "mos": [str(x)[:20] for x in (data.get("mos") or [])][:5],
+            "mos": clean_genres(data.get("mos"), limit=4),
         })
         t = gemini.parse_ts(data.get("eng_qiziq"))
         if t is not None and 3 <= t <= max(3.0, dur - 15):
@@ -209,43 +214,234 @@ async def analyse(gem, http, path, workdir, key):
     return info
 
 
-async def pick(gem, http, lib, title, script_text, exclude=None):
-    """Kino va matnga eng mos qo'shiqni tanlaydi. Gemini javob bermasa — kam ishlatilganlaridan biri."""
-    songs = [s for s in lib.get("songs", []) if s.get("id") != exclude]
-    if not songs:
+# ---------------- Janrga mos va takrorlanmaydigan tanlash ----------------
+# Har video uchun: 1) kino janriga mos qo'shiqlar guruhi (kamida 4 ta, mos kam bo'lsa — eng yaqin janrlilar ham);
+# 2) oxirgi videolarda ishlatilganlar chiqarib tashlanadi; 3) qolganlardan eng uzoq vaqt ishlatilmagan 3 tasi;
+# 4) shulardan Gemini kayfiyatga eng mosini tanlaydi (javob bermasa — eng uzoq ishlatilmagani).
+# Shu tufayli bitta qo'shiq ketma-ket videolarda takrorlanmaydi, hamma qo'shiqlar navbat bilan ishlatiladi.
+
+_SYN = {  # qo'shiq «mos» yozuvlaridagi turli nomlarni lug'atdagi janrga keltirish
+    "ujas": ("ujas", "qo‘rqinch", "qorqinch", "horror", "dahshat", "vahim"),
+    "triller": ("triller", "thriller", "tarang", "suspense", "psixolog"),
+    "drama": ("drama", "melodram", "hayotiy", "g‘amgin"),
+    "jangari": ("jangari", "action", "boevik", "jang", "urush"),
+    "fantastika": ("fantast", "sci-fi", "ilmiy", "fantasy", "sehr"),
+    "komediya": ("komed", "kulgili", "comedy", "hazil"),
+    "romantik": ("romant", "sevgi", "muhabbat", "love"),
+    "detektiv": ("detektiv", "jinoyat", "crime", "mystery", "tergov"),
+    "sarguzasht": ("sarguzasht", "adventure", "sayohat"),
+    "multfilm": ("multfilm", "multik", "animat", "cartoon", "oilaviy", "bolalar"),
+    "tarixiy": ("tarixiy", "historic", "urush"),
+}
+RELATED = {  # mos qo'shiq kam bo'lsa — yaqin janrlisi ham bo'ladi
+    "ujas": ("triller", "detektiv"),
+    "triller": ("ujas", "detektiv", "jangari"),
+    "detektiv": ("triller", "drama"),
+    "jangari": ("sarguzasht", "fantastika", "triller"),
+    "sarguzasht": ("jangari", "fantastika", "multfilm"),
+    "fantastika": ("sarguzasht", "jangari", "triller"),
+    "drama": ("romantik", "tarixiy", "detektiv"),
+    "romantik": ("drama", "komediya"),
+    "komediya": ("multfilm", "romantik", "sarguzasht"),
+    "multfilm": ("komediya", "sarguzasht", "fantastika"),
+    "tarixiy": ("drama", "jangari"),
+}
+UNKNOWN = 0.25      # janri aniqlanmagan qo'shiq: aniq mos kelmaydiganidan biroz yuqori
+POOL = 3            # Gemini shuncha qo'shiq orasidan tanlaydi
+RECENT_KEEP = 12
+
+
+def _norm(t):
+    t = str(t or "").lower()
+    for ch in "ʻ’'`ʼ":
+        t = t.replace(ch, "‘")
+    return t
+
+
+def clean_genres(items, limit=3):
+    """Har xil yozilgan janr nomlarini lug'atdagi nomlarga keltiradi (takrorsiz, tartib saqlanadi)."""
+    out = []
+    if isinstance(items, str):
+        items = items.replace(",", " ").split()
+    for t in items or []:
+        n = _norm(t)
+        for g in gemini.GENRES:
+            if g == n or any(k in n for k in _SYN[g]):
+                if g not in out:
+                    out.append(g)
+    return out[:limit]
+
+
+def song_genres(song):
+    return clean_genres(song.get("mos"), limit=6)
+
+
+def _mood_words(t):
+    return {w[:6] for w in "".join(c if c.isalpha() or c == "‘" else " " for c in _norm(t)).split() if len(w) >= 4}
+
+
+def genre_score(song, genres, mood=""):
+    """Qo'shiq kino janriga qanchalik mos (katta — yaxshi). Qo'shiq janri noma'lum bo'lsa — None."""
+    sg = song_genres(song)
+    if not sg or not genres:
         return None
-    if len(songs) == 1:
-        return songs[0]
-    last = lib.get("last")
+    score = 0.0
+    for i, g in enumerate(genres[:3]):
+        w = (3.0, 2.0, 1.0)[i]
+        if g in sg:
+            score += w
+        elif any(r in sg for r in RELATED.get(g, ())):
+            score += w * 0.4
+    if mood:
+        score += 0.5 * min(2, len(_mood_words(mood) & _mood_words(song.get("kayfiyat"))))
+    return score
+
+
+def recent_window(n):
+    """Nechta oxirgi videoda ishlatilgan qo'shiq qayta olinmaydi (qo'shiqlar soniga qarab)."""
+    return 0 if n <= 1 else min(6, max(1, n // 2))
+
+
+def _recent(lib):
+    """Oxirgi ishlatilgan qo'shiqlar (yangisi birinchi). Eski ro'yxatlarda bu tarix yo'q — birinchi marta
+    eng ko'p ishlatilganlaridan tuziladi, shunda avval haddan tashqari ko'p qo'yilgan qo'shiqlar dam oladi."""
+    if "recent" not in lib:
+        songs = lib.get("songs") or []
+        busy = [x["id"] for x in sorted(songs, key=lambda x: -int(x.get("used", 0))) if int(x.get("used", 0)) > 0]
+        last = [lib["last"]] if lib.get("last") else []
+        lib["recent"] = list(dict.fromkeys(last + busy))[:RECENT_KEEP]
+    return lib["recent"]
+
+
+def candidates(lib, genres=None, mood="", exclude=(), size=POOL):
+    """Videoga qo'yish mumkin bo'lgan qo'shiqlar, eng yaxshisi birinchi:
+    1) janrga eng mos guruh (eng yuqori balldan 1 tagacha past) — yaqinda ishlatilmaganlari, eng uzoq vaqt
+       ishlatilmagani birinchi;
+    2) ular hammasi yaqinda ishlatilgan bo'lsa — yaqin janrdagi qo'shiqlar (komediyaga qo'rqinchli kabi umuman
+       mos kelmaydiganlari va janri hali aniqlanmaganlari olinmaydi);
+    3) ular ham bo'lmasa — mos qo'shiqlardan eng uzoq vaqt oldin ishlatilgani (takror, lekin imkon qadar kech)."""
+    songs = [s for s in lib.get("songs", []) if s.get("id") not in exclude]
+    if not songs:
+        return []
+
+    def sc(s):
+        v = genre_score(s, genres, mood)
+        return UNKNOWN if v is None else v
+
+    if genres:
+        best = max(sc(s) for s in songs)
+        tier0 = [s for s in songs if sc(s) >= best - 1.0]
+        tier1 = [s for s in songs if s not in tier0 and sc(s) > UNKNOWN]   # faqat yaqin janrlilar
+    else:
+        tier0, tier1 = songs, []
+    recent = _recent(lib)
+    blocked = set(recent[:recent_window(len(lib.get("songs") or []))])
+    lru = lambda s: (int(s.get("t", 0)), int(s.get("used", 0)), random.random())  # noqa: E731
+    fresh = sorted((s for s in tier0 if s.get("id") not in blocked), key=lru)
+    if not fresh:
+        fresh = sorted((s for s in tier1 if s.get("id") not in blocked), key=lambda s: (-round(sc(s)), *lru(s)))
+    if not fresh:
+        pos = {sid: i for i, sid in enumerate(recent)}
+        fresh = [max(tier0 + tier1, key=lambda s: (pos.get(s.get("id"), len(recent)), -int(s.get("t", 0))))]
+    return fresh[:size]
+
+
+def record_use(lib, song):
+    """Qo'shiq videoga qo'yildi: hisoblagich, vaqt va oxirgi ishlatilganlar ro'yxati."""
+    song["used"] = int(song.get("used", 0)) + 1
+    song["t"] = int(time.time())
+    lib["last"] = song.get("id")
+    lib["recent"] = ([song.get("id")] + [x for x in _recent(lib) if x != song.get("id")])[:RECENT_KEEP]
+
+
+async def pick(gem, http, lib, title, script_text, exclude=None, genres=None, mood=""):
+    """Videoga qo'shiq tanlaydi: janrga mos, yaqinda ishlatilmaganlar orasidan Gemini kayfiyatga eng mosini oladi."""
+    pool = candidates(lib, genres, mood, exclude=(exclude,) if exclude else ())
+    if len(pool) <= 1:
+        return pool[0] if pool else None
     try:
-        opts = "\n".join(
-            f"{i + 1}) {s['name']} — {describe(s) or 'tavsif yo‘q'}; ishlatilgan: {s.get('used', 0)} marta"
-            + (" (oxirgi videoda ishlatilgan)" if s.get("id") == last else "")
-            for i, s in enumerate(songs))
-        prompt = (f"Movie: «{title}».\nNarration of the Uzbek recap video:\n{script_text}\n\n"
+        if gem is None:
+            raise RuntimeError("Gemini ulanmagan")
+        opts = "\n".join(f"{i + 1}) {s['name']} — {describe(s) or 'tavsif yo‘q'}" for i, s in enumerate(pool))
+        prompt = (f"Movie: «{title}».\n"
+                  + (f"Genre of the movie: {', '.join(genres)}.\n" if genres else "")
+                  + (f"Mood the music should have: {mood}.\n" if mood else "")
+                  + f"Narration of the Uzbek video:\n{(script_text or '')[:4000]}\n\n"
                   f"Background music options:\n{opts}\n\n"
-                  "Choose the option whose mood best fits this movie and narration. If several fit equally well, "
-                  "prefer one used fewer times and not the one used in the last video. "
+                  "Choose the option that best fits the GENRE and mood of this video: scary, dark or tense music for "
+                  "horror and thrillers, energetic or epic for action and adventure, sad or warm for drama, romantic "
+                  "for romance, light and playful for comedy and animation. "
                   "Answer with \"tanlov\" (the option number) and a short Uzbek \"sabab\".")
         data = await gem.generate_json(http, [{"text": prompt}], PICK_SCHEMA, temperature=0.3, timeout=90,
                                        max_wait=30)
         k = int(data.get("tanlov") or 0) - 1
-        if 0 <= k < len(songs):
-            return songs[k]
+        if 0 <= k < len(pool):
+            return pool[k]
     except Exception as e:
-        log.warning("musiqa tanlanmadi, tasodifiy olinadi: %r", e)
-    least = min(s.get("used", 0) for s in songs)
-    pool = [s for s in songs if s.get("used", 0) == least and s.get("id") != last] or songs
-    return random.choice(pool)
+        log.warning("musiqa Gemini bilan tanlanmadi, eng mosi olinadi: %r", e)
+    return pool[0]
 
 
-def next_other(lib, current_id):
-    """«Boshqa musiqa»: hozirgisidan boshqa, eng kam ishlatilganlaridan biri."""
-    songs = [s for s in lib.get("songs", []) if s.get("id") != current_id]
-    if not songs:
-        return None
-    least = min(s.get("used", 0) for s in songs)
-    return random.choice([s for s in songs if s.get("used", 0) == least])
+def next_match(lib, genres, mood, tried):
+    """«Boshqa qo'shiq»: shu video uchun hali sinalmagan, janrga mos, eng uzoq vaqt ishlatilmagan qo'shiq."""
+    pool = candidates(lib, genres, mood, exclude=set(tried or ()), size=1)
+    return pool[0] if pool else None
+
+
+async def detect_genre(gem, http, title, text):
+    """Hikoya janri va qo'shiq kayfiyati (Gemini). Qaytaradi (janrlar, kayfiyat); aniqlab bo'lmasa ([], "")."""
+    if gem is None or not (text or "").strip():
+        return [], ""
+    try:
+        genres, mood = await gem.detect_genre(http, title, text)
+        return clean_genres(genres), mood
+    except Exception as e:
+        log.warning("janr aniqlanmadi: %r", e)
+        return [], ""
+
+
+def short_desc(song):
+    """Qo'shiqning qisqa tavsifi: kayfiyati (bo'lmasa — mos janrlari)."""
+    return (song.get("kayfiyat") or ", ".join(song_genres(song))).strip()
+
+
+_retag = set()
+
+
+def untagged(lib):
+    """Janri aniqlanmagan qo'shiqlar (eski yoki Gemini band paytda qo'shilganlar); kuniga bir martadan ko'p urinilmaydi."""
+    now = time.time()
+    return [s for s in lib.get("songs", []) if not s.get("mos") and now - float(s.get("tag_try", 0)) > 86400]
+
+
+async def retag(bot, big, gem, http, lib, chat_id, cache_dir, sem):
+    """Janri aniqlanmagan qo'shiqlarni fonda tahlil qiladi (birma-bir)."""
+    if chat_id in _retag or gem is None:
+        return
+    todo = untagged(lib)
+    if not todo:
+        return
+    _retag.add(chat_id)
+    done = 0
+    try:
+        for s in todo:
+            async with sem:
+                s["tag_try"] = int(time.time())
+                try:
+                    path = await fetch(bot, big, s, cache_dir)
+                    info = await analyse(gem, http, path, cache_dir, s["id"])
+                except Exception as e:
+                    log.warning("qo'shiq qayta tahlil qilinmadi (%s): %r", s.get("name"), e)
+                    continue
+                if info.get("mos"):
+                    for k in ("kayfiyat", "janr", "temp", "mos", "best"):
+                        if info.get(k) not in (None, "", []):
+                            s[k] = info[k]
+                    done += 1
+                save_soon(bot, chat_id)
+        log.info("qo'shiqlar qayta tahlil qilindi: %d/%d", done, len(todo))
+    finally:
+        _retag.discard(chat_id)
 
 
 async def ensure_best(path, song, workdir):
