@@ -37,13 +37,20 @@ GRADE = os.environ.get("VIDEO_GRADE") or (
 THREADS = os.environ.get("FFMPEG_THREADS", "2")  # bepul serverda xotira tejash uchun
 FINAL_PRESET = os.environ.get("FINAL_PRESET", "veryfast")
 CRF = os.environ.get("VIDEO_CRF", "19")
-MAX_MB = float(os.environ.get("MAX_VIDEO_MB", "45"))  # Telegram bot 50 MB gacha video yubora oladi
+MAX_MB = float(os.environ.get("MAX_VIDEO_MB", "45"))  # oddiy Telegram bot 50 MB gacha video yubora oladi
+# Katta fayllar (MTProto, 2 GB gacha) ulangan bo'lsa, kino videolari shu hajmgacha — bitreyt ~3 marta yuqori,
+# qorong'i va tez sahnalarda kvadratchalar (piksellanish) yo'qoladi
+BIG_MB = float(os.environ.get("BIG_VIDEO_MB", "120"))
+MAX_KBPS = int(os.environ.get("MAX_VIDEO_KBPS", "9000"))
+# Yengil tiniqlashtirish (kino kadrlari aniqroq ko'rinadi). O'chirish: VIDEO_SHARPEN=0
+SHARPEN = os.environ.get("VIDEO_SHARPEN", "unsharp=5:5:0.6:5:5:0.0")
+SHARPEN = "" if SHARPEN.strip().lower() in ("", "0", "off", "yo'q") else SHARPEN
 
 
-def video_maxrate(total_sec):
-    """Butun video MAX_MB dan oshmasligi uchun video bitreyti chegarasi (kbit/s)."""
-    kbps = MAX_MB * 8 * 1024 / max(20.0, float(total_sec)) - 200
-    return int(max(1800, min(9000, kbps)))
+def video_maxrate(total_sec, mb=None):
+    """Butun video «mb» MB (bo'lmasa MAX_MB) dan oshmasligi uchun video bitreyti chegarasi (kbit/s)."""
+    kbps = (mb or MAX_MB) * 8 * 1024 / max(20.0, float(total_sec)) - 200
+    return int(max(1800, min(MAX_KBPS, kbps)))
 
 
 class FFError(RuntimeError):
@@ -586,10 +593,11 @@ def text_overlays(workdir, watermark="", cta=None, fade=False, size=None, cta_fr
 
 async def render_shot(movie, t, frames, out_video, out_audio, has_audio=True, overlays=(), maxrate=6000, size=None,
                       grade=True, progress=None):
-    """Bitta sahna: kvadrat qirqish + rang (grade=False bo'lsa — rangsiz, effektsiz) + yozuvlar, yakuniy sifatda.
-    Ovozi alohida WAV ga."""
+    """Bitta sahna: kvadrat qirqish + rang (grade=False bo'lsa — rangsiz, effektsiz) + yengil tiniqlashtirish +
+    yozuvlar, yakuniy sifatda. Ovozi alohida WAV ga."""
     d = frames / FPS
-    vf = ",".join([_crop(size or SIZE), *([GRADE] if grade else []), f"fps={FPS}", "format=yuv420p", *overlays])
+    vf = ",".join([_crop(size or SIZE), *([GRADE] if grade else []), *([SHARPEN] if SHARPEN else []), f"fps={FPS}",
+                   "format=yuv420p", *overlays])
     cmd = ["ffmpeg", "-nostdin", "-v", "error", "-y", "-filter_threads", THREADS,
            "-threads", THREADS, "-ss", f"{t:.3f}", "-i", movie]
     if not has_audio:
@@ -722,12 +730,12 @@ def vertical_dims(size):
     return size, vh, (vh - size) // 2
 
 
-async def make_vertical(square_mp4, out, total=60.0, size=None, plain=False):
+async def make_vertical(square_mp4, out, total=60.0, size=None, plain=False, mb=None):
     """9:16 (Reels) variant: kvadrat video o'rtada, orqasida uning xiralashtirilgan nusxasi.
     plain=True — effektsiz: tepada va pastda shunchaki qora maydon."""
     size = size or SIZE
     vw, vh, top = vertical_dims(size)
-    mr = video_maxrate(total)
+    mr = video_maxrate(total, mb)
     cw, ch = int(size * 0.47) // 2 * 2, int(size * 0.83) // 2 * 2
     if plain:
         fc = f"[0:v]pad={vw}:{vh}:0:{top}:black,format=yuv420p[v]"
@@ -743,3 +751,19 @@ async def make_vertical(square_mp4, out, total=60.0, size=None, plain=False):
         "-profile:v", "high", "-threads", THREADS, "-c:a", "copy", "-movflags", "+faststart", out,
     ], timeout=1800)
     return {"width": vw, "height": vh}
+
+
+async def shrink(src, out, total, mb=None):
+    """Katta videoni oddiy Telegram bot chegarasiga (MAX_MB) sig'adigan qilib qayta siqadi (zaxira yo'l)."""
+    mr = video_maxrate(total, mb or MAX_MB)
+    await run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-threads", THREADS, "-i", src, "-map", "0:v:0",
+               "-map", "0:a:0?", "-c:v", "libx264", "-preset", FINAL_PRESET, "-crf", f"{float(CRF) + 2:g}",
+               "-maxrate", f"{mr}k", "-bufsize", f"{2 * mr}k", "-pix_fmt", "yuv420p", "-profile:v", "high",
+               "-c:a", "copy", "-movflags", "+faststart", out], timeout=max(900.0, float(total) * 20))
+
+
+async def thumb(src, out, at=1.0):
+    """Telegram uchun kichik muqova rasmi (katta video MTProto orqali yuborilganda)."""
+    await run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-ss", f"{at:.2f}", "-i", src, "-frames:v", "1",
+               "-vf", "scale=320:-2", "-q:v", "4", out], timeout=60)
+    return out

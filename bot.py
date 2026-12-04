@@ -646,7 +646,7 @@ async def render(job):
         total = float(sum(seg_durs))
         windows = [(s["start"], s["end"]) for s in job.script]
         shots = video.plan_shots(seg_durs, windows, job.duration, base_len=2.0 if total < 75 else 2.4)
-        maxrate = video.video_maxrate(total)
+        maxrate = video.video_maxrate(total, video_mb())
         has_cta = False  # oxirida «@bot / KOD» yozuvi yo'q (kod yoqilgan bo'lsa — butun video davomida pastda)
         cta = None
         last = len(job.script) - 1
@@ -718,7 +718,7 @@ async def finish(job, layout, st=None):
                 out = os.path.join(job.dir, "kino_9x16.mp4")
                 if not os.path.exists(out) or os.path.getmtime(out) < os.path.getmtime(job.square):
                     await st.set("📐 9:16 variant tayyorlanmoqda…", force=True)
-                    await video.make_vertical(job.square, out, job.timing["total"], job.out_px)
+                    await video.make_vertical(job.square, out, job.timing["total"], job.out_px, mb=video_mb())
                 w, h, _ = video.vertical_dims(job.out_px)
             log.info("yakuniy %s %.0fs", layout, time.time() - t0)
         job.layout = layout
@@ -735,14 +735,7 @@ async def finish(job, layout, st=None):
         elif job.no_music:
             rows.append([("🎵 Musiqa qo‘shish", "mback")])
         rows.append([("🔄 Boshqa matn", "regen"), ("🎵 Oddiy video", "plain")])
-        if os.path.getsize(out) > 49 * 1024 * 1024 and BIG is not None:
-            await BIG.send_video(job.chat_id, out, job.timing["total"], w, h, hint_msg_id=job.msg_id)
-            await bot.send_message(job.chat_id, note, reply_markup=kb(*rows))
-        else:
-            await bot.send_video(job.chat_id, FSInputFile(out, filename=os.path.basename(out)),
-                                 duration=int(round(job.timing["total"])), width=w, height=h,
-                                 supports_streaming=True, caption=note,
-                                 reply_markup=kb(*rows), request_timeout=900)
+        await send_result(job, out, job.timing["total"], w, h, note, rows, st)
         await st.delete()
         cap = insta_caption(job)
         if cap:
@@ -879,7 +872,7 @@ async def plain_job(job, new=False):
         fps = video.FPS
         total_frames = int((end - start) * fps)
         total = total_frames / fps
-        maxrate = video.video_maxrate(total)
+        maxrate = video.video_maxrate(total, video_mb())
         ov = video.text_overlays(job.dir, WATERMARK, size=job.out_px, code=code_label(job))
         cv, cb = os.path.join(job.dir, "plain.mp4"), os.path.join(job.dir, "plain_bg.wav")
         await st.set(f"⏳ Navbat kutilmoqda… (sahna {fmt_sec(total)})", force=True)
@@ -939,7 +932,7 @@ async def finish_plain(job, layout, st=None):
                 out = os.path.join(job.dir, "oddiy_9x16.mp4")
                 if not os.path.exists(out) or os.path.getmtime(out) < os.path.getmtime(p["square"]):
                     await st.set("📐 9:16 variant tayyorlanmoqda…", force=True)
-                    await video.make_vertical(p["square"], out, p["total"], job.out_px, plain=True)
+                    await video.make_vertical(p["square"], out, p["total"], job.out_px, plain=True, mb=video_mb())
                 w, h, _ = video.vertical_dims(job.out_px)
             log.info("oddiy yakuniy %s %.0fs", layout, time.time() - t0)
         job.layout = layout
@@ -955,14 +948,7 @@ async def finish_plain(job, layout, st=None):
             rows.append([("🎵 Boshqa qo‘shiq", "mnext:p"), ("🔇 Qo‘shiqsiz", "mnone:p")])
         elif job.no_music:
             rows.append([("🎵 Qo‘shiq qo‘shish", "mback:p")])
-        if os.path.getsize(out) > 49 * 1024 * 1024 and BIG is not None:
-            await BIG.send_video(job.chat_id, out, p["total"], w, h, hint_msg_id=job.msg_id)
-            await bot.send_message(job.chat_id, note, reply_markup=kb(*rows))
-        else:
-            await bot.send_video(job.chat_id, FSInputFile(out, filename=os.path.basename(out)),
-                                 duration=int(round(p["total"])), width=w, height=h,
-                                 supports_streaming=True, caption=note,
-                                 reply_markup=kb(*rows), request_timeout=900)
+        await send_result(job, out, p["total"], w, h, note, rows, st)
         await st.delete()
         cap = insta_caption(job, p.get("izoh"))
         if cap:
@@ -995,6 +981,40 @@ def len_label(sec):
 
 
 # ---------------- Musiqa ----------------
+
+def video_mb():
+    """Kino videosi qancha MB gacha bo'lishi mumkin: katta fayllar (2 GB gacha) ulangan bo'lsa — BIG_VIDEO_MB
+    (yuqori bitreyt), aks holda oddiy bot chegarasi (MAX_VIDEO_MB)."""
+    return video.BIG_MB if BIG is not None else None
+
+
+async def send_result(job, out, total, w, h, note, rows, st=None):
+    """Tayyor videoni yuboradi. 49 MB dan katta bo'lsa — MTProto orqali (2 GB gacha), izoh va tugmalar alohida
+    xabarda. U ishlamasa — video 45 MB ga siqiladi va oddiy yo'l bilan yuboriladi (video baribir yetib boradi)."""
+    name = os.path.basename(out)
+    if os.path.getsize(out) > 49 * 1024 * 1024:
+        if BIG is not None:
+            th = None
+            try:
+                th = await video.thumb(out, os.path.join(job.dir, "muqova.jpg"), at=min(1.0, total / 3))
+            except Exception as e:
+                log.warning("muqova yasalmadi: %r", e)
+            try:
+                await BIG.send_video(job.chat_id, out, total, w, h, hint_msg_id=job.msg_id, thumb=th)
+            except Exception as e:
+                log.warning("katta video MTProto orqali ketmadi, siqib yuboraman: %r", e)
+            else:
+                await bot.send_message(job.chat_id, note, reply_markup=kb(*rows))
+                return
+        if st:
+            await st.set("📦 Video Telegram uchun siqilmoqda…", force=True)
+        small = os.path.join(job.dir, "kichik_" + name)
+        async with HEAVY:
+            await video.shrink(out, small, total)
+        out = small
+    await bot.send_video(job.chat_id, FSInputFile(out, filename=name), duration=int(round(total)), width=w, height=h,
+                         supports_streaming=True, caption=note, reply_markup=kb(*rows), request_timeout=900)
+
 
 def music_label(mus):
     """«Qo'shiq nomi — kayfiyati» (qo'shiqsiz bo'lsa — bo'sh)."""

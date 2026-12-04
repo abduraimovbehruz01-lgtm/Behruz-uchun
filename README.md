@@ -18,6 +18,12 @@ Matnni o‘zgartirmoqchi bo‘lsangiz, yangi matnni yozib yuborasiz. «🔄 Bosh
 
 Buyruqlar: `/start`, `/bekor`, `/musiqa`, `/janr`, `/uzunlik`, `/manga`.
 
+## Video sifati
+
+- Kino videolari (hikoya, oddiy, 9:16) katta fayllar ulangan bo‘lsa 120 MB gacha bo‘ladi: 2 daqiqalik videoda bitreyt ~2,9 → ~8 Mbit/s, qorong‘i va tez sahnalarda kvadratchalar yo‘qoladi. 49 MB dan kattasi MTProto orqali (muqova rasmi bilan) yuboriladi, izoh va tugmalar alohida xabarda keladi. MTProto ishlamasa, video avtomatik 45 MB ga siqilib, oddiy yo‘l bilan yuboriladi.
+- Har kadrga yengil tiniqlashtirish (unsharp) qo‘llanadi — kadr yasash ~15% sekinlashadi.
+- Video kinoning o‘zidan sifatliroq bo‘lmaydi: 1080p kinodan 1080×1080, 720p kinodan 720×720 chiqadi.
+
 ## Qo‘shiq tanlash (janrga mos, takrorlanmaydi)
 
 1. Gemini hikoya matnini yozayotganda kinoning janrini (1–3 ta: ujas, triller, drama, jangari, fantastika, komediya, romantik, detektiv, sarguzasht, multfilm, tarixiy) va qo‘shiq qanday kayfiyatda bo‘lishi kerakligini ham aytadi. Matn yozilmagan bo‘lsa (masalan, faqat oddiy video), janr alohida so‘raladi. Manga-videoda janr matndan aniqlanadi.
@@ -67,6 +73,9 @@ PDF sahifalari rasmga aylantiriladi (300 sahifagacha). Juda uzun sahifalar (webt
 | `CTA_SPOKEN` | `1` bo‘lsa, hikoya oxiriga `CTA_TEXT` gapi qo‘shiladi (standart yo‘q) | yo‘q |
 | `GEMINI_MODEL` | Modellar ro‘yxati, vergul bilan (birinchisi ishlamasa keyingisi) | yo‘q |
 | `FINAL_PRESET` | x264 tezligi: `veryfast` (standart) yoki `superfast` | yo‘q |
+| `BIG_VIDEO_MB` | Katta fayllar (API_ID/API_HASH) ulangan bo‘lsa, kino videosi shu MB gacha — yuqori bitreyt (standart 120). Ulanmagan bo‘lsa `MAX_VIDEO_MB` (45) | yo‘q |
+| `MAX_VIDEO_KBPS` | Video bitreytining eng yuqori chegarasi, kbit/s (standart 9000) | yo‘q |
+| `VIDEO_SHARPEN` | Yengil tiniqlashtirish filtri (standart `unsharp=5:5:0.6:5:5:0.0`), o‘chirish: `0` | yo‘q |
 | `PLAIN_MIN_SEC`, `PLAIN_MAX_SEC` | Oddiy video uzunligi chegarasi (45 va 120 soniya) | yo‘q |
 | `PLAIN_MUSIC_DB` | Oddiy videoda qo‘shiq kino ovozidan necha dB past (standart −9) | yo‘q |
 
