@@ -31,6 +31,15 @@ Buyruqlar: `/start`, `/bekor`, `/musiqa`, `/janr`, `/uzunlik`, `/manga`.
 3. Tanlash: avval janrga eng mos qo‘shiqlar olinadi, ulardan oxirgi videolarda (qo‘shiqlar soniga qarab 1–6 ta) ishlatilganlari chiqarib tashlanadi, qolganlaridan eng uzoq vaqt ishlatilmagan 3 tasi orasidan Gemini kayfiyatga eng mosini tanlaydi. Mos qo‘shiqlar hammasi yaqinda ishlatilgan bo‘lsa — yaqin janrdagisi (qo‘rqinchliga triller kabi) olinadi; umuman mos kelmaydigani (qo‘rqinchliga kulgili) qo‘yilmaydi.
 4. Bitta kinoning hamma variantlarida (1:1, 9:16, oddiy video, yangi ovoz) o‘sha qo‘shiq qoladi. «🎵 Boshqa qo‘shiq» har bosishda shu kino uchun hali sinalmagan, janrga eng mos qo‘shiqni beradi; hammasi sinalgach — yana boshidan.
 5. Tayyor video izohida janr va qo‘shiq ko‘rsatiladi: «🎭 Janr: ujas, triller», «🎵 Musiqa: … — qo‘rqinchli, sirli».
+6. Qo‘shiq qo‘shilmasa, izohda sababi yoziladi («🔇 Qo‘shiq qo‘shilmadi: ro‘yxatda qo‘shiq yo‘q» yoki «musiqa o‘chirilgan») va «🎵 Qo‘shiq qo‘shish» tugmasi chiqadi.
+
+### Ro‘yxat yo‘qolmasligi
+
+Ro‘yxat bot chatidagi qadalgan «musiqalar.json» faylida turadi. Ilgari qadalgan xabar «adashsa» (boshqa xabar qadalsa, ro‘yxat pindan olinsa yoki Telegram bir lahza javob bermasa), server qayta ishga tushganda bot bo‘sh ro‘yxat bilan boshlab, eskisining ustiga bo‘sh ro‘yxat qadab qo‘yardi — qo‘shiqlar «yo‘qolardi». Endi:
+
+- o‘qishda xato bo‘lsa, bo‘sh ro‘yxat saqlanmaydi va keyinroq yana o‘qiladi;
+- qadalgan ro‘yxat topilmasa (yoki hali tiklanmagan bo‘lsa), bot chat tarixidan (MTProto, `API_ID`/`API_HASH` kerak) barcha «musiqalar.json» nusxalarini topib, qo‘shiqlarni birlashtiradi, yagona ro‘yxatni qadaydi va eskilarini pindan oladi. O‘chirilgan qo‘shiqlar qaytib qolmaydi. Bu fonda ishlaydi (bir martalik, 1–5 daqiqa); tugaganda bot «🎵 Qo‘shiqlar ro‘yxati tiklandi» deb yozadi;
+- server uxlab yotganda bosilgan eski tugmalar endi xato bermaydi — tugma bajariladi.
 
 ## Oddiy video (ovozsiz, musiqali)
 
@@ -78,6 +87,7 @@ PDF sahifalari rasmga aylantiriladi (300 sahifagacha). Juda uzun sahifalar (webt
 | `VIDEO_SHARPEN` | Yengil tiniqlashtirish filtri (standart `unsharp=5:5:0.6:5:5:0.0`), o‘chirish: `0` | yo‘q |
 | `PLAIN_MIN_SEC`, `PLAIN_MAX_SEC` | Oddiy video uzunligi chegarasi (45 va 120 soniya) | yo‘q |
 | `PLAIN_MUSIC_DB` | Oddiy videoda qo‘shiq kino ovozidan necha dB past (standart −9) | yo‘q |
+| `MUSIC_SCAN_MAX` | Ro‘yxatni tiklashda chat tarixidagi nechta oxirgi xabar ko‘riladi (standart 20000) | yo‘q |
 
 ## Server
 

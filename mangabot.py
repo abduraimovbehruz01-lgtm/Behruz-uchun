@@ -720,6 +720,8 @@ async def pick_music(s, other=False):
         return None
     try:
         lib = await D.music.load(D.bot, s.chat_id, D.work_dir)
+        if D.music.recovering(s.chat_id):
+            await D.music.wait_ready(s.chat_id)
         if lib.get("off") or not lib.get("songs"):
             return None
         if getattr(D, "retag", None):

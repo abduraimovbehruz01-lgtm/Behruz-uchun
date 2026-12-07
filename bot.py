@@ -17,6 +17,8 @@ from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.exceptions import TelegramBadRequest, TelegramRetryAfter
 from aiogram.filters import Command, CommandStart, CommandObject
+from aiogram.client.session.middlewares.base import BaseRequestMiddleware
+from aiogram.methods import AnswerCallbackQuery
 from aiogram.types import (BotCommand, CallbackQuery, FSInputFile, InlineKeyboardButton,
                            InlineKeyboardMarkup, Message)
 from aiogram.webhook.aiohttp_server import SimpleRequestHandler, setup_application
@@ -74,6 +76,37 @@ BIG = None
 if API_ID and API_HASH and BOT_TOKEN:
     import tgdl
     BIG = tgdl.BigFiles(BOT_TOKEN, API_ID, API_HASH, DL_WORKERS)
+music.set_big(BIG)   # qadalgan qo'shiqlar ro'yxati adashsa — chat tarixidan tiklash uchun
+
+
+class SafeCallbackAnswer(BaseRequestMiddleware):
+    """Tugma bosilganiga javob (answerCallbackQuery) xato bersa — masalan, server uxlab yotganda bosilgan tugma
+    «query is too old» bo'lsa — ish to'xtab qolmasin: xato yutiladi, tugmaning o'zi bajariladi."""
+
+    async def __call__(self, make_request, bot_, method):
+        if isinstance(method, AnswerCallbackQuery):
+            try:
+                return await make_request(bot_, method)
+            except Exception as e:
+                log.info("tugma javobi o'tkazib yuborildi: %r", e)
+                return True
+        return await make_request(bot_, method)
+
+
+bot.session.middleware(SafeCallbackAnswer())
+
+
+@dp.message.outer_middleware()
+async def _remember_msg_id(handler, event, data):
+    music.seen(event.chat.id, event.message_id)
+    return await handler(event, data)
+
+
+@dp.callback_query.outer_middleware()
+async def _remember_cb_msg_id(handler, event, data):
+    if event.message:
+        music.seen(event.message.chat.id, event.message.message_id)
+    return await handler(event, data)
 
 
 @dataclass
@@ -118,6 +151,8 @@ class Job:
     layout: str = "square"
     music_id: str | None = None
     music_name: str = ""
+    music_why: str = ""                                # qo'shiq nega qo'shilmadi (oxirgi tanlashda)
+    music_miss: str = ""                               # tayyor hikoya-videoda qo'shiq yo'qligi sababi
     no_music: bool = False
     genres: list = field(default_factory=list)         # kino janrlari (qo'shiq tanlash uchun), asosiysi birinchi
     mood: str = ""                                     # qo'shiq qanday kayfiyatda bo'lishi kerak (Gemini aytgan)
@@ -713,6 +748,7 @@ async def finish(job, layout, st=None):
                                       music=mus, size=job.out_px)
                 job.square = sq
                 job.music_name = music_label(mus)
+                job.music_miss = "" if mus else job.music_why
             out, w, h = job.square, job.out_px, job.out_px
             if layout == "vertical":
                 out = os.path.join(job.dir, "kino_9x16.mp4")
@@ -727,12 +763,14 @@ async def finish(job, layout, st=None):
             note += f"\n🎭 Janr: {esc(', '.join(job.genres))}"
         if job.music_name:
             note += f"\n🎵 Musiqa: {esc(job.music_name)}"
+        elif job.music_miss and not job.no_music:
+            note += f"\n🔇 Musiqa qo‘shilmadi: {esc(job.music_miss)}"
         note += "\n🎙 Boshqa ovoz yuborsangiz — qayta yig‘aman.\n✏️ Matnni o‘zgartirish uchun yangi matnni yozing."
         other = ("📐 9:16 (Reels)", "v916") if layout == "square" else ("⬛ 1:1 (namunadek)", "v11")
         rows = [[other]]
         if job.music_name:
             rows.append([("🎵 Boshqa musiqa", "mnext"), ("🔇 Musiqasiz", "mnone")])
-        elif job.no_music:
+        elif job.no_music or job.music_miss:
             rows.append([("🎵 Musiqa qo‘shish", "mback")])
         rows.append([("🔄 Boshqa matn", "regen"), ("🎵 Oddiy video", "plain")])
         await send_result(job, out, job.timing["total"], w, h, note, rows, st)
@@ -927,6 +965,7 @@ async def finish_plain(job, layout, st=None):
                 sq = os.path.join(job.dir, "oddiy_1x1.mp4")
                 await video.plain_mux(p["concat"], p["bg"], p["total"], sq, music=mus, size=job.out_px)
                 p["square"], p["music_name"] = sq, music_label(mus)
+                p["music_miss"] = "" if mus else job.music_why
             out, w, h = p["square"], job.out_px, job.out_px
             if layout == "vertical":
                 out = os.path.join(job.dir, "oddiy_9x16.mp4")
@@ -942,11 +981,13 @@ async def finish_plain(job, layout, st=None):
             note += f"\n🎭 Janr: {esc(', '.join(job.genres))}"
         if p.get("music_name"):
             note += f"\n🎵 Qo‘shiq: {esc(p['music_name'])}"
+        elif p.get("music_miss") and not job.no_music:
+            note += f"\n🔇 Qo‘shiq qo‘shilmadi: {esc(p['music_miss'])}"
         other = ("📐 9:16 (Reels)", "v916:p") if layout == "square" else ("⬛ 1:1", "v11:p")
         rows = [[other, ("🎞 Boshqa sahna", "pnext")]]
         if p.get("music_name"):
             rows.append([("🎵 Boshqa qo‘shiq", "mnext:p"), ("🔇 Qo‘shiqsiz", "mnone:p")])
-        elif job.no_music:
+        elif job.no_music or p.get("music_miss"):
             rows.append([("🎵 Qo‘shiq qo‘shish", "mback:p")])
         await send_result(job, out, p["total"], w, h, note, rows, st)
         await st.delete()
@@ -1047,11 +1088,21 @@ async def job_genre(job):
 async def ensure_music(job, text=None):
     """Videoga qo'shiq tanlaydi: kino janriga mos va oxirgi videolarda ishlatilmaganlardan (kutubxona bo'sh yoki
     o'chirilgan bo'lsa — qo'shiqsiz). Bitta kinoning hamma variantlarida o'sha qo'shiq qoladi. Xato videoni to'xtatmaydi."""
+    job.music_why = ""
     if job.no_music:
         return None
     try:
         lib = await music.load(bot, job.chat_id, WORK_DIR)
-        if lib.get("off") or not lib.get("songs"):
+        if music.recovering(job.chat_id):
+            await music.wait_ready(job.chat_id, 600)
+        if lib.get("_tmp"):
+            job.music_why = "qo‘shiqlar ro‘yxatini hozir o‘qib bo‘lmadi (Telegram javob bermadi)"
+            return None
+        if lib.get("off"):
+            job.music_why = "musiqa o‘chirilgan — /musiqa → «🔊 Musiqani yoqish»"
+            return None
+        if not lib.get("songs"):
+            job.music_why = "ro‘yxatda qo‘shiq yo‘q — qo‘shiq (mp3) faylini yuboring"
             return None
         start_retag(job.chat_id, lib)
         song = music.find(lib, job.music_id) if job.music_id else None
@@ -1060,6 +1111,7 @@ async def ensure_music(job, text=None):
             text = text or " ".join(s["matn"] for s in (job.script or []))
             song = await music.pick(gem, HTTP, lib, job.title or job.name or "", text, genres=genres, mood=mood)
             if not song:
+                job.music_why = "mos qo‘shiq topilmadi"
                 return None
             job.music_id = song["id"]
             if song["id"] not in job.music_tried:
@@ -1076,6 +1128,7 @@ async def ensure_music(job, text=None):
                 "gain_db": music.TARGET_RMS - float(song.get("rms", -20)), "rms": float(song.get("rms", -20))}
     except Exception as e:
         log.warning("musiqa qo'shilmadi: %r", e)
+        job.music_why = f"xatolik: {(str(e) or type(e).__name__)[:200]}"
         return None
 
 
@@ -1096,6 +1149,12 @@ def audio_info(m: Message):
 
 async def add_song(chat_id, a):
     lib = await music.load(bot, chat_id, WORK_DIR)
+    if lib.get("_tmp"):
+        return await bot.send_message(chat_id, f"⚠️ «{esc(a['name'])}» saqlanmadi: qo‘shiqlar ro‘yxatini hozir o‘qib "
+                                               "bo‘lmadi (Telegram javob bermadi). 1 daqiqadan keyin qayta yuboring.")
+    if music.recovering(chat_id):
+        await bot.send_message(chat_id, "⏳ Qo‘shiqlar ro‘yxati tiklanmoqda, tugashi bilan bu qo‘shiqni ham qo‘shaman…")
+        await music.wait_ready(chat_id)
     if music.find(lib, a["id"]):
         return await bot.send_message(chat_id, f"🎵 «{esc(a['name'])}» ro‘yxatda allaqachon bor.")
     st = Status(chat_id, (await bot.send_message(chat_id, f"🎵 «{esc(a['name'])}» qabul qilindi. Navbatda…")).message_id)
@@ -1104,7 +1163,10 @@ async def add_song(chat_id, a):
             await st.set(f"🎧 «{esc(a['name'])}» tinglanmoqda — kayfiyatini aniqlayapman…", force=True)
             path = await music.fetch(bot, BIG, a, MUSIC_DIR)
             info = await music.analyse(gem, HTTP, path, MUSIC_DIR, a["id"])
+            if music.find(lib, a["id"]):   # shu orada ikki marta yuborilgan bo'lsa
+                return await st.set(f"🎵 «{esc(a['name'])}» ro‘yxatda allaqachon bor.", force=True)
             song = {**a, **info, "used": 0}
+            music.undelete(lib, a["id"])
             lib.setdefault("songs", []).append(song)
             music.save_soon(bot, chat_id)
             g = music.song_genres(song)
@@ -1456,6 +1518,12 @@ def song_line(i, x):
 
 async def show_music(chat_id):
     lib = await music.load(bot, chat_id, WORK_DIR)
+    if lib.get("_tmp"):
+        return await bot.send_message(chat_id, "⚠️ Qo‘shiqlar ro‘yxatini hozir o‘qib bo‘lmadi (Telegram javob bermadi). "
+                                               "1 daqiqadan keyin /musiqa ni qayta bosing.")
+    if music.recovering(chat_id):
+        await bot.send_message(chat_id, "⏳ Qo‘shiqlar ro‘yxati eski xabarlardan tiklanmoqda (1–5 daqiqa)…")
+        await music.wait_ready(chat_id)
     songs = lib.get("songs") or []
     if not songs:
         return await bot.send_message(chat_id, "🎵 Hali qo‘shiq yo‘q.\nQo‘shiq (mp3) faylini shu yerga yuboring — "
@@ -1583,10 +1651,8 @@ async def on_music_button(c: CallbackQuery):
         lib["off"] = not lib.get("off")
     else:
         sid = c.data.split(":", 1)[1]
-        song = music.find(lib, sid)
+        song = music.forget_song(lib, sid)
         if song:
-            lib["songs"].remove(song)
-            lib["recent"] = [x for x in lib.get("recent") or [] if x != sid]
             await bot.send_message(chat_id, f"🗑 O‘chirildi: {esc(song['name'])}")
     music.save_soon(bot, chat_id, delay=0.5)
     await show_music(chat_id)
@@ -1839,6 +1905,16 @@ async def on_startup():
     me = await bot.get_me()
     log.info("Bot ulandi: @%s (katta fayllar: %s, Gemini: %s, ElevenLabs: %s)", me.username, "ha" if BIG else "yo‘q",
              "ha" if GEMINI_API_KEY else "yo‘q", "ha" if ELEVEN_KEY else "yo‘q")
+    if OWNER_IDS:
+        async def preload():
+            """Qo'shiqlar ro'yxatini oldindan o'qiydi (kerak bo'lsa — fonda tiklaydi), birinchi kino kelguncha tayyor."""
+            await asyncio.sleep(5)
+            for oid in OWNER_IDS:
+                try:
+                    await music.load(bot, oid, WORK_DIR)
+                except Exception as e:
+                    log.warning("qo'shiqlar ro'yxatini oldindan o'qib bo'lmadi: %r", e)
+        asyncio.create_task(preload())
 
 
 async def on_shutdown():

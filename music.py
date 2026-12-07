@@ -1,6 +1,12 @@
 """Musiqa kutubxonasi.
 Qo'shiqlarning o'zi Telegram'da turadi (file_id), ro'yxat esa bot chatidagi qadalgan (pin) «musiqalar.json»
-faylida saqlanadi — shuning uchun server qayta ishga tushsa ham hech narsa yo'qolmaydi."""
+faylida saqlanadi — shuning uchun server qayta ishga tushsa ham hech narsa yo'qolmaydi.
+
+Qadalgan xabar «adashib» qolsa (foydalanuvchi boshqa xabarni qadasa, ro'yxatni pindan olsa yoki Telegram bir
+lahza javob bermasa), bot avval bo'sh ro'yxat bilan ishlab, eski qo'shiqlarni «yo'qotib» qo'yardi. Endi:
+- o'qishda xato bo'lsa — bo'sh ro'yxat saqlanmaydi (eskisining ustiga yozilmaydi), keyinroq yana o'qiladi;
+- qadalgan ro'yxat topilmasa yoki u hali «tiklangan» belgisiz bo'lsa — bot chat tarixidan (MTProto) barcha
+  «musiqalar.json» nusxalarini topib, qo'shiqlarni birlashtiradi va yagona ro'yxatni qayta qadaydi."""
 import asyncio
 import json
 import logging
@@ -21,10 +27,18 @@ LIB_FILE = "musiqalar.json"
 LIB_CAPTION = ("🎵 Musiqalar ro‘yxati — bot har videoga shu yerdan mos qo‘shiq tanlaydi.\n"
                "Bu xabarni o‘chirmang va pindan olmang. /musiqa — ro‘yxatni ko‘rish.")
 TARGET_RMS = float(os.environ.get("MUSIC_RMS_DB", "-21"))  # ovoz ostidagi musiqa balandligi (dBFS)
+REC = 2              # «tiklangan» belgisi: shu belgili ro'yxatga undan eski nusxalar qo'shib bo'lingan
+SCAN_MAX = int(os.environ.get("MUSIC_SCAN_MAX", "20000"))   # tiklashda nechta oxirgi xabar ko'rib chiqiladi
+SCAN_MARGIN = 400    # eng oxirgi ma'lum xabardan yuqoriga ham shuncha raqam qaraladi
+DELETED_KEEP = 1000  # o'chirilgan qo'shiqlar ro'yxati (tiklashda qaytib qolmasligi uchun)
+SETTINGS = ("off", "uzunlik", "voice", "job", "recent", "last")
 
-_cache: dict[int, dict] = {}      # chat_id -> {"lib": {...}, "msg_id": int | None}
+_cache: dict[int, dict] = {}      # chat_id -> {"lib", "msg_id", "anchor", "need_scan", "old", "scan_fail"}
 _locks: dict[int, asyncio.Lock] = {}
 _save_tasks: dict[int, asyncio.Task] = {}
+_recovering: dict[int, asyncio.Task] = {}
+_last_seen: dict[int, int] = {}   # chat_id -> eng oxirgi ko'rilgan xabar raqami (tiklashda qidiruv boshi)
+_big = None                       # tgdl.BigFiles (MTProto) — chat tarixidan eski ro'yxatlarni topish uchun
 
 MOOD_SCHEMA = {
     "type": "OBJECT",
@@ -65,72 +79,337 @@ def _lock(chat_id):
     return _locks[chat_id]
 
 
-async def load(bot, chat_id, workdir):
-    """Ro'yxatni (bir marta) chatdagi qadalgan fayldan o'qiydi."""
-    async with _lock(chat_id):
-        if chat_id in _cache:
-            return _cache[chat_id]["lib"]
-        lib, mid = {"v": 1, "songs": [], "off": False, "last": None}, None
+def set_big(big):
+    """bot.py MTProto mijozini beradi (API_ID/API_HASH bo'lsa) — usiz eski ro'yxatlarni qidirib bo'lmaydi."""
+    global _big
+    _big = big
+
+
+def seen(chat_id, msg_id):
+    """Har kelgan xabar raqami: tiklashda chat tarixini shu joydan pastga qarab ko'rib chiqamiz."""
+    if chat_id and msg_id and msg_id > _last_seen.get(chat_id, 0):
+        _last_seen[chat_id] = msg_id
+
+
+def empty_lib():
+    return {"v": 1, "songs": [], "off": False, "last": None}
+
+
+async def _retry(make, tries=3):
+    """Telegram so'rovini bir necha marta urinib ko'radi (tarmoq bir lahza uzilsa)."""
+    for i in range(tries):
         try:
-            chat = await bot.get_chat(chat_id)
-            pm = getattr(chat, "pinned_message", None)
-            if pm and pm.document and pm.document.file_name == LIB_FILE:
-                os.makedirs(workdir, exist_ok=True)
-                path = os.path.join(workdir, f"lib_{chat_id}.json")
-                await bot.download(pm.document.file_id, destination=path, timeout=60)
-                with open(path, encoding="utf-8") as f:
-                    lib.update(json.load(f))
-                mid = pm.message_id
+            return await make()
+        except Exception:
+            if i == tries - 1:
+                raise
+            await asyncio.sleep((1, 3, 6)[min(i, 2)])
+
+
+def _anchor(lib):
+    """Ro'yxat ichidagi eng katta xabar raqami (kino, qo'shiq) — tiklashda qidiruv boshini topishga yordam."""
+    ids = [int((lib.get("job") or {}).get("msg_id") or 0)]
+    ids += [int(s.get("msg_id") or 0) for s in lib.get("songs") or []]
+    return max(ids)
+
+
+async def _read_pinned(bot, chat_id, workdir):
+    """Qadalgan xabar ro'yxat bo'lsa — uni o'qiydi. Qaytaradi (ro'yxat | None, uning xabar raqami, qadalgan raqam).
+    Tarmoq xatosi bo'lsa — istisno chiqaradi (shunda bo'sh ro'yxat saqlanmaydi)."""
+    chat = await _retry(lambda: bot.get_chat(chat_id))
+    pm = getattr(chat, "pinned_message", None)
+    pinned_id = pm.message_id if pm else None
+    if not (pm and pm.document and pm.document.file_name == LIB_FILE):
+        return None, None, pinned_id
+    os.makedirs(workdir, exist_ok=True)
+    path = os.path.join(workdir, f"lib_{chat_id}.json")
+    await _retry(lambda: bot.download(pm.document.file_id, destination=path, timeout=60))
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    lib = empty_lib()
+    if isinstance(data, dict):
+        lib.update(data)
+    return lib, pm.message_id, pinned_id
+
+
+async def load(bot, chat_id, workdir):
+    """Ro'yxatni (bir marta) chatdagi qadalgan fayldan o'qiydi. O'qib bo'lmasa — vaqtinchalik bo'sh ro'yxat
+    («_tmp»): u saqlanmaydi va keyingi chaqiruvda yana o'qishga uriniladi. Kerak bo'lsa — fonda tiklash boshlanadi."""
+    async with _lock(chat_id):
+        c = _cache.get(chat_id)
+        if c is None:
+            try:
+                lib, mid, pinned_id = await _read_pinned(bot, chat_id, workdir)
+            except Exception as e:
+                log.warning("ro'yxatni o'qib bo'lmadi, keyinroq yana urinaman: %r", e)
+                return {**empty_lib(), "_tmp": True}
+            c = {"lib": lib or empty_lib(), "msg_id": mid, "anchor": max(pinned_id or 0, _anchor(lib or {})),
+                 "need_scan": (lib or {}).get("rec") != REC, "old": [], "scan_fail": 0.0}
+            _cache[chat_id] = c
+            log.info("ro'yxat o'qildi: %d ta qo'shiq (qadalgan ro'yxat: %s, tiklash kerak: %s)",
+                     len(c["lib"].get("songs") or []), "bor" if mid else "yo'q", "ha" if c["need_scan"] else "yo'q")
+        if c["need_scan"]:
+            _start_recover(bot, chat_id)
+        return c["lib"]
+
+
+def recovering(chat_id):
+    t = _recovering.get(chat_id)
+    return bool(t and not t.done())
+
+
+async def wait_ready(chat_id, timeout=900):
+    """Ro'yxat fonda tiklanayotgan bo'lsa — tugashini kutadi (qo'shiq tanlashdan oldin)."""
+    t = _recovering.get(chat_id)
+    if t and not t.done():
+        try:
+            await asyncio.wait_for(asyncio.shield(t), timeout)
         except Exception as e:
-            log.warning("ro'yxatni o'qib bo'lmadi: %r", e)
-        _cache[chat_id] = {"lib": lib, "msg_id": mid}
-        return lib
+            log.warning("ro'yxat tiklanishini kutib bo'lmadi: %r", e)
+
+
+def _start_recover(bot, chat_id):
+    c = _cache.get(chat_id)
+    if not c or recovering(chat_id):
+        return
+    if _big is None:            # MTProto yo'q — qidirib bo'lmaydi, qadalganining o'zi bilan ishlaymiz
+        c["need_scan"] = False
+        return
+    top = max(_last_seen.get(chat_id, 0), c.get("anchor") or 0, c.get("msg_id") or 0)
+    if not top or time.time() - c["scan_fail"] < 600:
+        return                  # qidiruv boshi hali noma'lum yoki yaqinda xato bo'ldi — keyingi safar
+    _recovering[chat_id] = asyncio.create_task(_recover(bot, chat_id, top + SCAN_MARGIN))
+
+
+async def scan_libs(client, chat_id, top, limit=SCAN_MAX):
+    """Bot chatidagi xabarlarni (yangisidan eskisiga, 100 tadan) ko'rib, bot yuborgan barcha «musiqalar.json»
+    nusxalarini topadi: [(xabar raqami, ro'yxat), ...], eng yangisi birinchi. «Tiklangan» (REC) belgili nusxaga
+    yetganda to'xtaydi — undan eskilari unga qo'shib bo'lingan."""
+    found, hi, lo = [], top, max(1, top - limit)
+    t0, step = time.time(), 0
+    while hi >= lo:
+        ids = list(range(hi, max(lo, hi - 99) - 1, -1))
+        for attempt in range(4):
+            try:
+                msgs = await client.get_messages(None, ids=ids)
+                break
+            except Exception as e:      # FloodWaitError: Telegram «biroz kuting» desa — kutib, davom etamiz
+                wait = getattr(e, "seconds", None)
+                if wait is None or wait > 600 or attempt == 3:
+                    raise
+                log.info("ro'yxat qidiruvi: Telegram %ss kutishni so'radi", wait)
+                await asyncio.sleep(wait + 1)
+        if step:
+            await asyncio.sleep(0.2)
+        for m in msgs or []:
+            if not m or not getattr(m, "out", False) or getattr(m, "chat_id", None) != chat_id:
+                continue
+            f = getattr(m, "file", None)
+            if not (getattr(m, "document", None) and f and f.name == LIB_FILE):
+                continue
+            try:
+                raw = await client.download_media(m, file=bytes)
+                lib = json.loads(raw.decode("utf-8"))
+            except Exception as e:
+                log.warning("ro'yxat nusxasini o'qib bo'lmadi (xabar %s): %r", m.id, e)
+                continue
+            if not isinstance(lib, dict):
+                continue
+            found.append((m.id, lib))
+            log.info("ro'yxat nusxasi topildi: xabar %s, %d ta qo'shiq", m.id, len(lib.get("songs") or []))
+            if lib.get("rec") == REC:
+                return found
+        hi = ids[-1] - 1
+        step += 1
+        if step % 10 == 0:
+            log.info("ro'yxat qidirilmoqda: %d-xabargacha keldim (%.0fs)", hi, time.time() - t0)
+    log.info("ro'yxat qidiruvi tugadi: %d–%d, %d ta nusxa, %.0fs", lo, top, len(found), time.time() - t0)
+    return found
+
+
+def merge_libs(libs, music_on=False):
+    """Bir nechta ro'yxat nusxasini bittaga birlashtiradi (libs — muhimi/yangisi birinchi):
+    qo'shiqlar takrorsiz qo'shiladi (bir xil qo'shiqning eng yangi yozuvi olinadi, eski tartib saqlanadi),
+    o'chirilganlar qaytmaydi, sozlamalar eng yangi nusxadan olinadi."""
+    libs = [x for x in libs if isinstance(x, dict)]
+    deleted = []
+    for lib in libs:
+        for sid in lib.get("deleted") or []:
+            if sid not in deleted:
+                deleted.append(sid)
+    gone = set(deleted)
+    latest = {}
+    for lib in libs:                       # yangisidan: har qo'shiqning eng yangi yozuvi
+        for s in lib.get("songs") or []:
+            if isinstance(s, dict) and s.get("id") and s["id"] not in gone:
+                latest.setdefault(s["id"], s)
+    order = []
+    for lib in reversed(libs):             # eskisidan: qo'shilish tartibi
+        for s in lib.get("songs") or []:
+            sid = s.get("id") if isinstance(s, dict) else None
+            if sid in latest and sid not in order:
+                order.append(sid)
+    out = empty_lib()
+    for k in SETTINGS:
+        for lib in libs:
+            if lib.get(k) not in (None, [], {}):
+                out[k] = lib[k]
+                break
+    out["songs"] = [latest[sid] for sid in order]
+    out["recent"] = [x for x in out.get("recent") or [] if x in latest]
+    if out.get("last") not in latest:
+        out["last"] = None
+    out["deleted"] = deleted[-DELETED_KEEP:]
+    if music_on:
+        out["off"] = False
+    return out
+
+
+async def _recover(bot, chat_id, top):
+    """Fonda: chat tarixidan eski ro'yxatlarni topib, joriy ro'yxat bilan birlashtiradi va qayta qadaydi."""
+    try:
+        client = await _big.client()
+        found = await scan_libs(client, chat_id, top)
+    except asyncio.CancelledError:
+        raise
+    except Exception as e:
+        log.warning("eski ro'yxatlarni qidirib bo'lmadi: %r", e)
+        c = _cache.get(chat_id)
+        if c:
+            c["scan_fail"] = time.time()
+        return
+    notice = None
+    async with _lock(chat_id):
+        c = _cache.get(chat_id)
+        if not c:
+            return
+        lib = c["lib"]
+        before, was_off = len(lib.get("songs") or []), bool(lib.get("off"))
+        mid = c["msg_id"]
+        ordered = sorted(found, key=lambda x: -x[0])
+        libs = [x for i, x in ordered if i != mid]
+        if mid:   # qadalgan nusxaning o'rniga xotiradagi (yangiroq) holati
+            pos = sum(1 for i, _ in ordered if i > mid)
+            libs.insert(pos, lib)
+        else:     # qadalgan ro'yxat yo'q edi — shu ishga tushishda yaratilgan ro'yxat eng yangisi
+            libs.insert(0, lib)
+        had_rec = any(x.get("rec") == REC for _, x in found)
+        merged = merge_libs(libs, music_on=not had_rec)
+        merged["rec"] = REC
+        lib.clear()
+        lib.update(merged)
+        c["need_scan"] = False
+        c["old"] = [i for i, _ in found if i != mid]
+        after = len(lib.get("songs") or [])
+        log.info("ro'yxat tiklandi: %d → %d ta qo'shiq (%d ta nusxadan), musiqa %s",
+                 before, after, len(found), "o'chiq" if lib.get("off") else "yoqilgan")
+        if after > before:
+            notice = (f"🎵 Qo‘shiqlar ro‘yxati tiklandi: jami <b>{after}</b> ta qo‘shiq ({after - before} tasi "
+                      f"qaytarildi). Endi har videoga mos qo‘shiq qo‘shiladi.\n/musiqa — ro‘yxat")
+        elif was_off and not lib.get("off"):
+            notice = "🎵 Musiqa yoqildi — endi har videoga mos qo‘shiq qo‘shiladi. /musiqa — ro‘yxat"
+    if after or mid:   # «tiklangan» belgisi ham saqlansin — keyingi ishga tushishda qayta qidirilmaydi
+        save_soon(bot, chat_id, delay=0.5)
+    if notice:
+        try:
+            await bot.send_message(chat_id, notice, disable_notification=True)
+        except Exception as e:
+            log.warning("tiklash xabari yuborilmadi: %r", e)
 
 
 async def _save_now(bot, chat_id):
     c = _cache.get(chat_id)
     if not c:
         return
-    data = json.dumps(c["lib"], ensure_ascii=False, indent=1).encode("utf-8")
+    payload = {k: v for k, v in c["lib"].items() if not str(k).startswith("_")}
+    data = json.dumps(payload, ensure_ascii=False, indent=1).encode("utf-8")
     doc = BufferedInputFile(data, filename=LIB_FILE)
+    saved = False
     if c["msg_id"]:
         try:
             await bot.edit_message_media(media=InputMediaDocument(media=doc, caption=LIB_CAPTION),
                                          chat_id=chat_id, message_id=c["msg_id"])
-            return
+            saved = True
         except Exception as e:
             if "not modified" in str(e).lower():
-                return
-            log.warning("ro'yxatni yangilab bo'lmadi, yangisini yuboraman: %r", e)
-    m = await bot.send_document(chat_id, BufferedInputFile(data, filename=LIB_FILE), caption=LIB_CAPTION,
-                                disable_notification=True)
-    c["msg_id"] = m.message_id
-    try:
-        await bot.pin_chat_message(chat_id=chat_id, message_id=m.message_id, disable_notification=True)
-    except Exception as e:
-        log.warning("pin bo'lmadi: %r", e)
+                saved = True
+            else:
+                log.warning("ro'yxatni yangilab bo'lmadi, yangisini yuboraman: %r", e)
+    if not saved:
+        m = await bot.send_document(chat_id, BufferedInputFile(data, filename=LIB_FILE), caption=LIB_CAPTION,
+                                    disable_notification=True)
+        if c["msg_id"]:
+            c.setdefault("old", []).append(c["msg_id"])
+        c["msg_id"] = m.message_id
+        try:
+            await bot.pin_chat_message(chat_id=chat_id, message_id=m.message_id, disable_notification=True)
+        except Exception as e:
+            log.warning("pin bo'lmadi: %r", e)
+    # eski nusxalar pindan olinadi — shunda faqat bitta (to'liq) ro'yxat qadalgan bo'ladi
+    for old in c.get("old") or []:
+        if old != c["msg_id"]:
+            try:
+                await bot.unpin_chat_message(chat_id=chat_id, message_id=old)
+            except Exception as e:
+                log.info("eski ro'yxat pindan olinmadi (%s): %r", old, e)
+    c["old"] = []
+
+
+_save_due: dict[int, float] = {}
 
 
 def save_soon(bot, chat_id, delay=2.0):
-    """Ketma-ket o'zgarishlarni bitta saqlashga yig'adi (masalan, 10 ta qo'shiq birdan yuborilsa)."""
-    old = _save_tasks.get(chat_id)
-    if old and not old.done():
-        old.cancel()
+    """Ketma-ket o'zgarishlarni bitta saqlashga yig'adi (masalan, 10 ta qo'shiq birdan yuborilsa).
+    Saqlash yarmida to'xtatilmaydi; xato bo'lsa — biroz kutib yana uriniladi (o'zgarish yo'qolmasin)."""
+    _save_due[chat_id] = time.time() + delay
+    t = _save_tasks.get(chat_id)
+    if t and not t.done():
+        return
+    _save_tasks[chat_id] = asyncio.create_task(_saver(bot, chat_id))
 
-    async def go():
+
+async def _saver(bot, chat_id):
+    fails = 0
+    while chat_id in _save_due:
+        wait = _save_due[chat_id] - time.time()
+        if wait > 0:
+            await asyncio.sleep(min(wait, 30))
+            continue
+        _save_due.pop(chat_id, None)
         try:
-            await asyncio.sleep(delay)
             async with _lock(chat_id):
                 await _save_now(bot, chat_id)
+            fails = 0
         except asyncio.CancelledError:
-            pass
+            raise
         except Exception as e:
-            log.warning("saqlash xato: %r", e)
-    _save_tasks[chat_id] = asyncio.create_task(go())
+            fails += 1
+            log.warning("saqlash xato (%d-marta): %r", fails, e)
+            if fails < 6 and chat_id not in _save_due:
+                _save_due[chat_id] = time.time() + 15 * fails
 
 
 def find(lib, song_id):
     return next((s for s in lib.get("songs", []) if s.get("id") == song_id), None)
+
+
+def forget_song(lib, song_id):
+    """Qo'shiqni ro'yxatdan o'chiradi va «o'chirilgan» deb belgilaydi (tiklashda qaytib qolmasin)."""
+    song = find(lib, song_id)
+    if song:
+        lib["songs"].remove(song)
+    lib["recent"] = [x for x in lib.get("recent") or [] if x != song_id]
+    gone = lib.setdefault("deleted", [])
+    if song_id not in gone:
+        gone.append(song_id)
+        del gone[:-DELETED_KEEP]
+    return song
+
+
+def undelete(lib, song_id):
+    """O'chirilgan qo'shiq qayta yuborilsa — «o'chirilgan» belgisini olib tashlaydi."""
+    if song_id in (lib.get("deleted") or []):
+        lib["deleted"].remove(song_id)
 
 
 def describe(s):
