@@ -61,7 +61,7 @@ tayyor videolar tagida ham «🔼 4K qilish» tugmasi bor.
 - Gorizontal video → 3840×2160, vertikal (Reels) → 2160×3840, kvadrat → 2160×2160.
 - Yengil shovqin tozalash → tiniqlashtirish → lanczos kattalashtirish; 60 kadr/s videolar 30 ga tushiriladi.
 - Bu oddiy kattalashtirish (AI emas): o‘lcham 4K bo‘ladi, lekin asl videoda yo‘q detallar paydo bo‘lmaydi.
-- Bepul serverda sekin: 1 daqiqalik video taxminan 25–40 daqiqa. Shu vaqt server uxlab qolmaydi.
+- Bepul serverda sekin: 1 daqiqalik video taxminan 40–60 daqiqa. Shu vaqt server uxlab qolmaydi.
 - Sozlamalar: `UPSCALE_MAX_SEC` (standart 300), `UPSCALE_KBPS` (18000), `UPSCALE_CRF` (18), `UPSCALE_PRESET`,
   `UPSCALE_SHARPEN`, `UPSCALE_DENOISE`.
 
