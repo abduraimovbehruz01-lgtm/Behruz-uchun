@@ -53,6 +53,18 @@ Matn tagidagi yoki tayyor video tagidagi «🎵 Oddiy video» tugmasi:
 
 Tugmalar: «🎞 Boshqa sahna», «🎵 Boshqa qo‘shiq», «🔇 Qo‘shiqsiz», «📐 9:16» (oddiy videoda tepasi va pasti qora, xiralashtirilgan fon yo‘q).
 
+## 4K qilish (`/4k`)
+
+`/4k` (yoki `/sifat`) ni bosing va videoni yuboring — yoki videoga shunchaki «4k» deb izoh yozing. Bot yasagan
+tayyor videolar tagida ham «🔼 4K qilish» tugmasi bor.
+
+- Gorizontal video → 3840×2160, vertikal (Reels) → 2160×3840, kvadrat → 2160×2160.
+- Yengil shovqin tozalash → tiniqlashtirish → lanczos kattalashtirish; 60 kadr/s videolar 30 ga tushiriladi.
+- Bu oddiy kattalashtirish (AI emas): o‘lcham 4K bo‘ladi, lekin asl videoda yo‘q detallar paydo bo‘lmaydi.
+- Bepul serverda sekin: 1 daqiqalik video taxminan 25–40 daqiqa. Shu vaqt server uxlab qolmaydi.
+- Sozlamalar: `UPSCALE_MAX_SEC` (standart 300), `UPSCALE_KBPS` (18000), `UPSCALE_CRF` (18), `UPSCALE_PRESET`,
+  `UPSCALE_SHARPEN`, `UPSCALE_DENOISE`.
+
 ## Manga-video (`/manga`)
 
 Manga yoki webtoon sahifalaridan, o‘zingiz yozgan o‘zbekcha matn bilan vertikal (9:16, 720×1280) video:

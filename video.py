@@ -767,3 +767,75 @@ async def thumb(src, out, at=1.0):
     await run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-ss", f"{at:.2f}", "-i", src, "-frames:v", "1",
                "-vf", "scale=320:-2", "-q:v", "4", out], timeout=60)
     return out
+
+
+# ---------------- 4K qilish (kattalashtirish + tiniqlashtirish) ----------------
+
+UP_KBPS = int(os.environ.get("UPSCALE_KBPS", "18000"))   # 4K video bitreyti chegarasi (kbit/s)
+UP_PRESET = os.environ.get("UPSCALE_PRESET", "veryfast")
+UP_CRF = os.environ.get("UPSCALE_CRF", "18")
+# Kattalashtirishdan oldin yengil shovqin tozalash (siqish «kvadratchalari» kattalashib ketmasin), keyin tiniqlashtirish
+UP_DENOISE = os.environ.get("UPSCALE_DENOISE", "hqdn3d=1.5:1.2:4:4")
+UP_SHARPEN = os.environ.get("UPSCALE_SHARPEN", "unsharp=5:5:0.9:5:5:0.0")
+
+
+async def video_info(path):
+    """Videoning ko'rinadigan eni/bo'yi (telefon aylantirishi hisobga olinadi), kadr tezligi va uzunligi."""
+    out, _ = await run([
+        "ffprobe", "-v", "error", "-select_streams", "v:0",
+        "-show_entries", "stream=width,height,r_frame_rate:stream_tags=rotate:stream_side_data=rotation:format=duration",
+        "-of", "json", path,
+    ], timeout=180)
+    j = json.loads(out or b"{}")
+    s = (j.get("streams") or [{}])[0]
+    w, h = int(s.get("width") or 0), int(s.get("height") or 0)
+    rot = 0
+    try:
+        rot = int(float((s.get("tags") or {}).get("rotate") or 0))
+    except ValueError:
+        pass
+    for sd in s.get("side_data_list") or []:
+        if "rotation" in sd:
+            try:
+                rot = int(float(sd["rotation"]))
+            except (TypeError, ValueError):
+                pass
+    if abs(rot) % 180 == 90:
+        w, h = h, w
+    fps = 0.0
+    try:
+        a, b = (s.get("r_frame_rate") or "0/1").split("/")
+        fps = float(a) / float(b) if float(b) else 0.0
+    except ValueError:
+        pass
+    dur = float((j.get("format") or {}).get("duration") or 0)
+    return {"width": w, "height": h, "fps": fps, "duration": dur}
+
+
+def dims_4k(w, h):
+    """4K o'lchami: gorizontal → 3840x2160 ichiga, vertikal → 2160x3840 ichiga, kvadrat → 2160x2160.
+    Qaytaradi (eni, bo'yi, kattalashtirish koeffitsienti)."""
+    if not w or not h:
+        return 0, 0, 0.0
+    f = min(3840 / w, 2160 / h) if w >= h else min(2160 / w, 3840 / h)
+    return int(round(w * f / 2)) * 2, int(round(h * f / 2)) * 2, f
+
+
+async def upscale_4k(src, out, W, H, total, fps=0.0, on_progress=None):
+    """Videoni W×H (4K) ga kattalashtiradi: yengil shovqin tozalash → tiniqlashtirish → lanczos kattalashtirish.
+    60 kadr/s videolar 30 ga tushiriladi (bepul serverda 2 barobar tezroq, ko'zga farqi kam)."""
+    # tiniqlashtirish kattalashtirishdan OLDIN (kichik kadrda) — 2 barobar tezroq, natija deyarli bir xil
+    vf = [x for x in (UP_DENOISE if UP_DENOISE.strip() not in ("", "0", "off") else "",
+                      UP_SHARPEN if UP_SHARPEN.strip() not in ("", "0", "off") else "",
+                      f"scale={W}:{H}:flags=lanczos") if x]
+    if fps > 31:
+        vf.insert(0, "fps=30")
+    vf.append("format=yuv420p")
+    cmd = ["ffmpeg", "-nostdin", "-v", "error", "-y", "-filter_threads", "1", "-threads", THREADS, "-i", src,
+           "-map", "0:v:0", "-map", "0:a:0?", "-vf", ",".join(vf),
+           "-c:v", "libx264", "-preset", UP_PRESET, "-crf", UP_CRF, "-maxrate", f"{UP_KBPS}k",
+           "-bufsize", f"{2 * UP_KBPS}k", "-profile:v", "high", "-level", "5.1",
+           "-x264-params", "rc-lookahead=10:ref=1", "-threads", THREADS,
+           "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", out]
+    await run_progress(cmd, total, on_progress or (lambda s: None), timeout=max(3600.0, float(total) * 150))
+    return {"width": W, "height": H}

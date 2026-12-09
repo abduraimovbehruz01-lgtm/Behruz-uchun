@@ -9,6 +9,7 @@ import re
 import shutil
 import time
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 
 import aiohttp
 from aiohttp import web
@@ -166,6 +167,8 @@ class Job:
     kind: str = "kino"                                 # "kino" yoki "anime" — videoning pastidagi yozuv uchun
     kind_manual: bool = False                          # foydalanuvchi o'zi tanlagan bo'lsa, Gemini o'zgartirmaydi
     plain: dict = field(default_factory=dict)          # oddiy video: sahnalar, kesilgan video, ovoz, tayyor fayl
+    last_out: str | None = None                        # oxirgi yuborilgan tayyor video (4K qilish uchun)
+    last_total: float = 0.0
 
 
 JOBS: dict[int, Job] = {}
@@ -176,6 +179,9 @@ MUSIC_SEM = asyncio.Semaphore(1)      # qo'shiqlar birma-bir tahlil qilinadi
 PLAIN_MIN = int(os.environ.get("PLAIN_MIN_SEC", "45"))    # oddiy video: eng qisqasi (soniya)
 PLAIN_MAX = int(os.environ.get("PLAIN_MAX_SEC", "120"))   # oddiy video: eng uzuni (soniya)
 MUSIC_DIR = os.path.join(WORK_DIR, "music")
+UP_WAIT: dict[int, float] = {}        # uid → /4k bosilgan vaqt: keyingi yuborilgan video 4K qilinadi
+UP_ACTIVE: set[str] = set()           # hozir 4K qilinayotgan ishlar (server uxlab qolmasligi uchun)
+UP_MAX_SEC = int(os.environ.get("UPSCALE_MAX_SEC", "300"))   # 4K qilinadigan videoning eng uzuni (soniya)
 GEMINI_STATUS = "tekshirilmagan"
 ELEVEN_STATUS = ""
 
@@ -773,6 +779,8 @@ async def finish(job, layout, st=None):
         elif job.no_music or job.music_miss:
             rows.append([("🎵 Musiqa qo‘shish", "mback")])
         rows.append([("🔄 Boshqa matn", "regen"), ("🎵 Oddiy video", "plain")])
+        rows.append([("🔼 4K qilish", "up4k")])
+        job.last_out, job.last_total = out, job.timing["total"]
         await send_result(job, out, job.timing["total"], w, h, note, rows, st)
         await st.delete()
         cap = insta_caption(job)
@@ -989,6 +997,8 @@ async def finish_plain(job, layout, st=None):
             rows.append([("🎵 Boshqa qo‘shiq", "mnext:p"), ("🔇 Qo‘shiqsiz", "mnone:p")])
         elif job.no_music or p.get("music_miss"):
             rows.append([("🎵 Qo‘shiq qo‘shish", "mback:p")])
+        rows.append([("🔼 4K qilish", "up4k")])
+        job.last_out, job.last_total = out, p["total"]
         await send_result(job, out, p["total"], w, h, note, rows, st)
         await st.delete()
         cap = insta_caption(job, p.get("izoh"))
@@ -1045,7 +1055,7 @@ async def send_result(job, out, total, w, h, note, rows, st=None):
             except Exception as e:
                 log.warning("katta video MTProto orqali ketmadi, siqib yuboraman: %r", e)
             else:
-                await bot.send_message(job.chat_id, note, reply_markup=kb(*rows))
+                await bot.send_message(job.chat_id, note, reply_markup=kb(*rows) if rows else None)
                 return
         if st:
             await st.set("📦 Video Telegram uchun siqilmoqda…", force=True)
@@ -1054,7 +1064,7 @@ async def send_result(job, out, total, w, h, note, rows, st=None):
             await video.shrink(out, small, total)
         out = small
     await bot.send_video(job.chat_id, FSInputFile(out, filename=name), duration=int(round(total)), width=w, height=h,
-                         supports_streaming=True, caption=note, reply_markup=kb(*rows), request_timeout=900)
+                         supports_streaming=True, caption=note, reply_markup=kb(*rows) if rows else None, request_timeout=900)
 
 
 def music_label(mus):
@@ -1348,7 +1358,7 @@ WELCOME = (
     "🤖 Ovozni o‘zingiz yozmasangiz, matn tagidagi «ElevenLabs ovozida o‘qit» tugmasini bosing (/ovoz — diktor).\n"
     "📖 Manga-video: /manga — manga sahifalarini yuborasiz, men panellarni qirqaman, Gemini har panelga "
     "o‘zbekcha matn yozadi va subtitrli vertikal video yasayman.\n\n"
-    "Buyruqlar: /manga — manga-video, /uzunlik — video uzunligi, /musiqa — qo‘shiqlar ro‘yxati, "
+    "Buyruqlar: /4k (yoki /sifat) — videoni 4K qilish, /manga — manga-video, /uzunlik — video uzunligi, /musiqa — qo‘shiqlar ro‘yxati, "
     "/janr — qo‘shiq janrini to‘g‘rilash, "
     + ("/kod 125 — kodni o‘zgartirish, " if CODE_ENABLED else "") +
     "/bekor — joriy ishni to‘xtatish."
@@ -1371,6 +1381,8 @@ async def cmd_start(m: Message):
 
 @dp.message(Command("bekor"))
 async def cmd_cancel(m: Message):
+    if UP_WAIT.pop(m.from_user.id, None):
+        return await m.answer("❌ 4K kutish bekor qilindi.")
     job = JOBS.pop(m.from_user.id, None)
     if job:
         await drop_job(job)
@@ -1399,6 +1411,108 @@ async def cmd_code(m: Message, command: CommandObject):
     await m.answer(f"✅ Kod: {esc(code)}. Videoning pastida «{esc(code_label(job))}» deb yoziladi.")
 
 
+@dp.message(Command("4k", "sifat"))
+async def cmd_4k(m: Message):
+    if not allowed(m.from_user.id):
+        return
+    UP_WAIT[m.from_user.id] = time.time()
+    await m.answer("🔼 <b>4K qilish</b>\nEndi videoni yuboring (fayl yoki video qilib, "
+                   f"{UP_MAX_SEC // 60} daqiqagacha) — uni 4K o‘lchamga kattalashtirib, tiniqlashtirib qaytaraman.\n\n"
+                   "💡 Keyinchalik shunchaki videoga «4k» deb izoh yozib yuborsangiz ham bo‘ladi.\n"
+                   "Bekor qilish: /bekor")
+
+
+async def download_any(src, d, st):
+    """Foydalanuvchi yuborgan videoni (2 GB gacha) papkaga yuklab oladi."""
+    ext = os.path.splitext(src.name)[1].lower()
+    path = os.path.join(d, "asl" + (ext if VIDEO_EXT.search(ext or "") else ".mp4"))
+    free = shutil.disk_usage(d).free
+    if free < src.size * 4 + 300 * 1024 * 1024:
+        raise RuntimeError(f"Serverda joy yetmayapti (bo‘sh: {human_mb(free)})")
+    if BIG is not None and src.size > 0:
+        def progress(done, total):
+            st.soon(f"⬇️ Yuklab olinmoqda: {done * 100 // max(1, total)}% ({human_mb(done)} / {human_mb(total)})")
+        await BIG.download(src.msg_id, path, progress)
+    elif src.size <= BOT_API_LIMIT:
+        await bot.download(src.file_id, destination=path, timeout=600)
+    else:
+        raise RuntimeError("Fayl 20 MB dan katta. Serverga API_ID va API_HASH kiritilmagan.")
+    return path
+
+
+async def upscale_job(uid, chat_id, src=None, path=None, job=None):
+    """Videoni 4K ga kattalashtiradi. src — foydalanuvchi yuborgan fayl, path — bot o'zi yasagan tayyor video."""
+    key = f"{uid}:{time.time()}"
+    UP_ACTIVE.add(key)
+    st = Status(chat_id, (await bot.send_message(chat_id, "🔼 4K: tayyorlanmoqda…")).message_id)
+    d = os.path.join(WORK_DIR, f"4k_{uid}_{int(time.time())}")
+    os.makedirs(d, exist_ok=True)
+    try:
+        if path is None:
+            await st.set("⬇️ Video yuklab olinmoqda…", force=True)
+            path = await download_any(src, d, st)
+        info = await video.video_info(path)
+        w, h, dur = info["width"], info["height"], info["duration"]
+        if not w or not h:
+            return await st.set("❌ Bu faylda video topilmadi.", force=True)
+        if dur > UP_MAX_SEC + 1:
+            return await st.set(f"❌ Video juda uzun ({fmt_sec(dur)}). 4K uchun ko‘pi bilan {fmt_sec(UP_MAX_SEC)} — "
+                                "bepul serverda uzunroq video soatlab ishlanadi.", force=True)
+        W, H, f = video.dims_4k(w, h)
+        if f <= 1.05:
+            return await st.set(f"✅ Bu video allaqachon 4K ({w}×{h}) — kattalashtirishga hojat yo‘q.", force=True)
+        if HEAVY.locked():
+            await st.set("⏳ Boshqa video yig‘ilyapti — navbat kelishi bilan 4K ni boshlayman…", force=True)
+        out = os.path.join(d, "video_4k.mp4")
+        async with HEAVY:
+            t0 = time.time()
+
+            def prog(sec):
+                if job:
+                    job.last = time.time()
+                pct = sec / max(1.0, dur)
+                el = time.time() - t0
+                eta = ""
+                if pct > 0.03:
+                    left = el / pct - el
+                    eta = f", qoldi ~{int(left // 60) + 1} daqiqa"
+                st.soon(f"🔼 4K qilinmoqda ({w}×{h} → {W}×{H}): {int(pct * 100)}%{eta}")
+
+            await st.set(f"🔼 4K qilinmoqda ({w}×{h} → {W}×{H})… Bepul serverda bu biroz vaqt oladi.", force=True)
+            await video.upscale_4k(path, out, W, H, dur, info["fps"], prog)
+            log.info("4K %dx%d→%dx%d %.0fs ichida", w, h, W, H, time.time() - t0)
+        note = f"✅ 4K tayyor: {W}×{H} ({human_mb(os.path.getsize(out))})"
+        if min(w, h) < 720:
+            note += "\n⚠️ Asl video past sifatli edi — o‘lcham 4K, lekin mayda detallar baribir xiraroq."
+        await st.set("📤 Yuborilmoqda…", force=True)
+        holder = SimpleNamespace(dir=d, chat_id=chat_id, msg_id=src.msg_id if src else (job.msg_id if job else None))
+        await send_result(holder, out, dur, W, H, note, [], st)
+        await st.delete()
+    except asyncio.CancelledError:
+        raise
+    except Exception as e:
+        log.exception("4K xato")
+        await st.set(f"❌ 4K qilishda xatolik: {short_err(e)}", force=True)
+    finally:
+        UP_ACTIVE.discard(key)
+        if job:
+            job.busy = None
+            job.last = time.time()
+        shutil.rmtree(d, ignore_errors=True)
+
+
+@dp.callback_query(F.data == "up4k")
+async def on_up4k(c: CallbackQuery):
+    await c.answer()
+    job = JOBS.get(c.from_user.id)
+    if not job or not allowed(c.from_user.id) or not (job.last_out and os.path.exists(job.last_out)):
+        return await bot.send_message(c.from_user.id, "Bu video eskirgan. Uni qaytadan yuboring va /4k ni bosing 🎬")
+    if job.busy or (job.task and not job.task.done()):
+        return await bot.send_message(job.chat_id, "⏳ Hozir ishlayapman, biroz kuting…")
+    job.busy = "4k"
+    job.task = asyncio.create_task(upscale_job(job.uid, job.chat_id, path=job.last_out, job=job))
+
+
 @dp.message(F.video | F.document)
 async def on_file(m: Message):
     if not allowed(m.from_user.id):
@@ -1415,6 +1529,12 @@ async def on_file(m: Message):
         return await m.answer(f"Fayl juda katta ({human_mb(size)}). Ko‘pi bilan {human_mb(MAX_BYTES)}.")
     if size > BOT_API_LIMIT and BIG is None:
         return await m.answer("Bu fayl 20 MB dan katta. Katta fayllar uchun serverga API_ID va API_HASH kiritilishi kerak.")
+    want4k = time.time() - UP_WAIT.get(m.from_user.id, 0) < 30 * 60 or re.match(r"^\s*4\s*k\b", m.caption or "", re.I)
+    if want4k:
+        UP_WAIT.pop(m.from_user.id, None)
+        src = SimpleNamespace(msg_id=m.message_id, file_id=media.file_id, size=size, name=fname)
+        asyncio.create_task(upscale_job(m.from_user.id, m.chat.id, src=src))
+        return
     if not GEMINI_API_KEY:
         return await m.answer("⚠️ Serverga GEMINI_API_KEY kiritilmagan.")
     old = JOBS.pop(m.from_user.id, None)
@@ -1841,7 +1961,7 @@ async def keepalive():
             if now - job.last > 6 * 3600:
                 JOBS.pop(uid, None)
                 await drop_job(job)
-        if PUBLIC_URL and any(now - j.last < 3 * 3600 for j in JOBS.values()):
+        if PUBLIC_URL and (UP_ACTIVE or any(now - j.last < 3 * 3600 for j in JOBS.values())):
             try:
                 async with HTTP.get(PUBLIC_URL + "/health", timeout=aiohttp.ClientTimeout(total=30)) as r:
                     await r.read()
@@ -1887,6 +2007,7 @@ async def on_startup():
     try:
         await bot.set_my_commands([c for c in [
             BotCommand(command="start", description="Yo‘riqnoma"),
+            BotCommand(command="sifat", description="Videoni 4K qilish (/4k)"),
             BotCommand(command="manga", description="Manga sahifalaridan video yasash"),
             BotCommand(command="bekor", description="Joriy ishni to‘xtatish"),
             BotCommand(command="kod", description="Kino kodini o‘zgartirish"),
