@@ -353,8 +353,8 @@ async def main():
 
     # ---------------------------------------------------------------- ilova sahifasi fayli
     html = open(os.path.join(ROOT, "webapp", "index.html"), encoding="utf-8").read()
-    for s in ("telegram-web-app.js", "api(\"boot\")", "X-Init-Data", "Haftaning topi", "Boblar", "Botda o‘qish",
-              "Kanalga obuna bo‘ling", "data-tab=\"top\""):
+    for s in ("telegram-web-app.js", "api('boot')", "X-Init-Data", "Hafta topi", "Boblar", "Botda o'qish",
+              "Kanalga obuna bo'ling", "['top','Reyting'"):
         assert s in html, s
     print("ok: ilova sahifasi (index.html) joyida")
 
