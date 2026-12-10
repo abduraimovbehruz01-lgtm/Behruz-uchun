@@ -85,7 +85,7 @@ class BigFiles:
         return size
 
     async def send_video(self, chat_id, path, duration, w, h, caption=None, hint_msg_id=None, thumb=None):
-        """50 MB dan katta videoni MTProto orqali yuboradi (2 GB gacha)."""
+        """50 MB dan katta videoni MTProto orqali yuboradi (2 GB gacha). Qaytaradi: yuborilgan xabar."""
         c = await self.client()
         try:
             entity = await c.get_input_entity(chat_id)
@@ -93,6 +93,6 @@ class BigFiles:
             if hint_msg_id:
                 await c.get_messages(None, ids=hint_msg_id)  # foydalanuvchini keshga oladi
             entity = await c.get_input_entity(chat_id)
-        await c.send_file(entity, path, caption=caption, supports_streaming=True, thumb=thumb,
-                          attributes=[DocumentAttributeVideo(duration=int(duration), w=int(w), h=int(h),
-                                                             supports_streaming=True)])
+        return await c.send_file(entity, path, caption=caption, supports_streaming=True, thumb=thumb,
+                                 attributes=[DocumentAttributeVideo(duration=int(duration), w=int(w), h=int(h),
+                                                                    supports_streaming=True)])

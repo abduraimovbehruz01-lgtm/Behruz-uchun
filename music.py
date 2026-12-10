@@ -355,6 +355,13 @@ async def _save_now(bot, chat_id):
     c["old"] = []
 
 
+async def save_now(bot, chat_id):
+    """Ro'yxatni darhol saqlaydi (server to'xtatilayotganda — kechiktirilgan saqlashni kutib bo'lmaydi)."""
+    _save_due.pop(chat_id, None)
+    async with _lock(chat_id):
+        await _save_now(bot, chat_id)
+
+
 _save_due: dict[int, float] = {}
 
 

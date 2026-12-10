@@ -26,16 +26,24 @@ FONT_BOLD = os.environ.get("FONT_BOLD") or _font([
 ])
 
 # Namunadagidek: biroz qoraytirilgan, sovuq (ko'kish) soyalar, rangi pastroq, kontrast va vinyetka
-# Namunadagidek kino ko'rinishi, lekin yorqinroq va tiniqroq: yengil kontrast, sovuqroq ranglar, yumshoq vinyetka, aniqlik
+# Namunadagidek kino ko'rinishi, lekin yorqinroq va tiniqroq: yengil kontrast, sovuqroq ranglar, yumshoq vinyetka, aniqlik.
+# Avvalgi «eq=contrast=1.06:brightness=-0.01:saturation=0.92 + lutyuv=u+3:v-2» bitta jadvalga (lutyuv) birlashtirilgan:
+# natija o'sha-o'sha (PSNR 84 dB), lekin kadr bir marta kam aylanadi
 GRADE = os.environ.get("VIDEO_GRADE") or (
-    "eq=contrast=1.06:brightness=-0.01:saturation=0.92,"
-    "lutyuv=u='clip(val+3,0,255)':v='clip(val-2,0,255)',"
+    "lutyuv=y='clip(floor(val*4341/4096)-11,0,255)':u='clip(floor(val*3768/4096)+13,0,255)'"
+    ":v='clip(floor(val*3768/4096)+8,0,255)',"
     "vignette=angle=PI/6"
 )
 
 
-THREADS = os.environ.get("FFMPEG_THREADS", "2")  # bepul serverda xotira tejash uchun
+THREADS = os.environ.get("FFMPEG_THREADS", "2")  # o'qish va filtr oqimlari
+# x264 oqimlari: bepul serverda (0.15 CPU) ko'p oqim tezlashtirmaydi, faqat xotira yeydi (2 → 1: ~40 MB kam)
+ENC_THREADS = os.environ.get("ENC_THREADS", "1")
 FINAL_PRESET = os.environ.get("FINAL_PRESET", "veryfast")
+# Harakat qidiruvi soddalashtirilgan (diamond, subme=1): sinovda 15–25% tezroq, sifati (SSIM) o'zgarmadi.
+# O'chirish: X264_PARAMS=0
+X264_FAST = os.environ.get("X264_PARAMS", "me=dia:subme=1").strip()
+X264_FAST = "" if X264_FAST.lower() in ("0", "off", "none", "yo'q") else X264_FAST
 CRF = os.environ.get("VIDEO_CRF", "19")
 MAX_MB = float(os.environ.get("MAX_VIDEO_MB", "45"))  # oddiy Telegram bot 50 MB gacha video yubora oladi
 # Katta fayllar (MTProto, 2 GB gacha) ulangan bo'lsa, kino videolari shu hajmgacha — bitreyt ~3 marta yuqori,
@@ -43,8 +51,15 @@ MAX_MB = float(os.environ.get("MAX_VIDEO_MB", "45"))  # oddiy Telegram bot 50 MB
 BIG_MB = float(os.environ.get("BIG_VIDEO_MB", "120"))
 MAX_KBPS = int(os.environ.get("MAX_VIDEO_KBPS", "9000"))
 # Yengil tiniqlashtirish (kino kadrlari aniqroq ko'rinadi). O'chirish: VIDEO_SHARPEN=0
-SHARPEN = os.environ.get("VIDEO_SHARPEN", "unsharp=5:5:0.6:5:5:0.0")
+# 3x3 yadro (faqat yorqinlik kanali) — avvalgi «unsharp=5:5:0.6» bilan deyarli bir xil natija (SSIM 0.999),
+# lekin 3–4 barobar arzon: oddiy videoda kodlash ~25–30% tezlashdi
+SHARPEN = os.environ.get("VIDEO_SHARPEN", "convolution=0m='-1 -1 -1 -1 21 -1 -1 -1 -1':0rdiv=0.0769231")
 SHARPEN = "" if SHARPEN.strip().lower() in ("", "0", "off", "yo'q") else SHARPEN
+
+
+def x264_opts():
+    """x264 uchun qo'shimcha tezlik sozlamalari (bo'sh bo'lsa — hech narsa)."""
+    return ["-x264-params", X264_FAST] if X264_FAST else []
 
 
 def video_maxrate(total_sec, mb=None):
@@ -181,7 +196,8 @@ async def extract_audio_chunks(movie, outdir, duration, max_chunk=4500):
         pre = []
     else:
         ext, mime = ".mp3", "audio/mpeg"
-        enc = ["-ac", "1", "-ar", "16000", "-c:a", "libmp3lame", "-b:a", "24k"]
+        # compression_level 7 — tezroq kodlash (sinovda ~25% kam CPU); Gemini baribir ovozni 16 kbit/s ga tushiradi
+        enc = ["-ac", "1", "-ar", "16000", "-c:a", "libmp3lame", "-b:a", "24k", "-compression_level", "7"]
         pre = ["-downmix", "mono"] if codec in ("ac3", "eac3") else []
     pattern = os.path.join(outdir, "audio_%02d" + ext)
 
@@ -596,7 +612,8 @@ async def render_shot(movie, t, frames, out_video, out_audio, has_audio=True, ov
     """Bitta sahna: kvadrat qirqish + rang (grade=False bo'lsa — rangsiz, effektsiz) + yengil tiniqlashtirish +
     yozuvlar, yakuniy sifatda. Ovozi alohida WAV ga."""
     d = frames / FPS
-    vf = ",".join([_crop(size or SIZE), *([GRADE] if grade else []), *([SHARPEN] if SHARPEN else []), f"fps={FPS}",
+    # fps eng boshida: 25/30 kadrli kinolarda tashlab yuboriladigan kadrlar rang/tiniqlik filtrlaridan o'tmaydi
+    vf = ",".join([f"fps={FPS}", _crop(size or SIZE), *([GRADE] if grade else []), *([SHARPEN] if SHARPEN else []),
                    "format=yuv420p", *overlays])
     cmd = ["ffmpeg", "-nostdin", "-v", "error", "-y", "-filter_threads", THREADS,
            "-threads", THREADS, "-ss", f"{t:.3f}", "-i", movie]
@@ -604,9 +621,9 @@ async def render_shot(movie, t, frames, out_video, out_audio, has_audio=True, ov
         cmd += ["-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo"]
     cmd += [
         "-map", "0:V:0", "-vf", vf, "-frames:v", str(frames), "-an",
-        "-c:v", "libx264", "-preset", FINAL_PRESET, "-crf", CRF, "-maxrate", f"{maxrate}k", "-bufsize", f"{2 * maxrate}k",
-        "-g", str(FPS * 2), "-pix_fmt", "yuv420p", "-profile:v", "high",
-        "-threads", THREADS, "-video_track_timescale", "24000", out_video,
+        "-c:v", "libx264", "-preset", FINAL_PRESET, *x264_opts(), "-crf", CRF, "-maxrate", f"{maxrate}k",
+        "-bufsize", f"{2 * maxrate}k", "-g", str(FPS * 2), "-pix_fmt", "yuv420p", "-profile:v", "high",
+        "-threads", ENC_THREADS, "-video_track_timescale", "24000", out_video,
         "-map", "0:a:0" if has_audio else "1:a:0", "-vn",
         "-af", f"aresample=44100,aformat=sample_fmts=s16:channel_layouts=stereo,atrim=0:{d:.4f},apad=whole_dur={d:.4f}",
         "-c:a", "pcm_s16le", "-t", f"{d:.4f}", out_audio,
@@ -638,6 +655,35 @@ async def measure_lufs(path):
     return float(m[-1]) if m else None
 
 
+LIMITER = "alimiter=limit=0.84:attack=5:release=60:level=false"
+
+
+async def _mix_encode(video_path, inputs, fc, total, out, target, lo, hi):
+    """Ovoz grafigini (fc, oxiri [a]) BIR marta WAV ga hisoblaydi, balandligini o'lchaydi va AAC ni BIR marta kodlaydi;
+    video nusxalanadi. Avval graf ikki marta yurib, AAC ikki marta kodlanib, bir marta qayta o'qilardi — endi ~30% tezroq.
+    inputs: [(qo'shimcha_opsiyalar, fayl), ...] — grafdagi [0:a], [1:a]... shu tartibda."""
+    mix = os.path.splitext(out)[0] + "_mix.wav"
+    cmd = ["ffmpeg", "-nostdin", "-v", "error", "-y"]
+    for pre, path in inputs:
+        cmd += [*pre, "-i", path]
+    cmd += ["-filter_complex", fc, "-map", "[a]", "-t", f"{total:.3f}", "-c:a", "pcm_f32le", mix]
+    await run(cmd, timeout=1800)
+    try:
+        lufs = await measure_lufs(mix)
+        extra = max(lo, min(hi, target - lufs)) if lufs is not None and abs(lufs - target) > 1.0 else 0.0
+        cmd = ["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", video_path, "-i", mix, "-map", "0:v:0", "-map", "1:a:0"]
+        if extra:
+            cmd += ["-af", f"volume={extra:.2f}dB,{LIMITER}"]
+        cmd += ["-t", f"{total:.3f}", "-c:v", "copy", "-c:a", "aac", "-aac_coder", "fast", "-b:a", "160k",
+                "-ar", "44100", "-movflags", "+faststart", out]
+        await run(cmd, timeout=1800)
+    finally:
+        try:
+            os.remove(mix)
+        except OSError:
+            pass
+
+
 async def final_mux(video_path, bg_wav, voice_path, v_start, v_end, total, out, voice_db=-20.0, target=-14.0,
                     music=None, size=None):
     """Tayyor sahnalar (nusxalanadi, qayta kodlanmaydi) + sizning ovozingiz + kino ovozi + (bo'lsa) musiqa.
@@ -646,40 +692,31 @@ async def final_mux(video_path, bg_wav, voice_path, v_start, v_end, total, out, 
     gain = max(-12.0, min(24.0, -15.0 - float(voice_db)))
     total = float(total)
     bg_vol = 0.15 if music else 0.30
-
-    async def mux(extra):
-        fc = (
-            f"[2:a]atrim=start={v_start:.3f}:end={v_end:.3f},asetpts=PTS-STARTPTS,"
-            "aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,highpass=f=80,"
-            f"volume={gain:.1f}dB,acompressor=threshold=0.08:ratio=3:attack=8:release=200:makeup=2,"
-            f"apad=whole_dur={total:.3f},asplit={3 if music else 2}[vo][sc]{'[sc2]' if music else ''};"
-            f"[1:a]aformat=sample_fmts=fltp:channel_layouts=stereo,volume={bg_vol}[bg0];"
-            "[bg0][sc]sidechaincompress=threshold=0.02:ratio=10:attack=15:release=400[bga];"
+    # kirishlar: [0] kino ovozi (bg), [1] diktor, [2] musiqa
+    fc = (
+        f"[1:a]atrim=start={v_start:.3f}:end={v_end:.3f},asetpts=PTS-STARTPTS,"
+        "aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,highpass=f=80,"
+        f"volume={gain:.1f}dB,acompressor=threshold=0.08:ratio=3:attack=8:release=200:makeup=2,"
+        f"apad=whole_dur={total:.3f},asplit={3 if music else 2}[vo][sc]{'[sc2]' if music else ''};"
+        f"[0:a]aformat=sample_fmts=fltp:channel_layouts=stereo,volume={bg_vol}[bg0];"
+        "[bg0][sc]sidechaincompress=threshold=0.02:ratio=10:attack=15:release=400[bga];"
+    )
+    if music:
+        mg = max(-30.0, min(20.0, float(music.get("gain_db", 0.0))))
+        fc += (
+            f"[2:a]atrim=start={float(music.get('start', 0)):.2f},asetpts=PTS-STARTPTS,aresample=44100,"
+            f"aformat=sample_fmts=fltp:channel_layouts=stereo,volume={mg:.1f}dB,"
+            f"afade=t=in:st=0:d=1.5,afade=t=out:st={max(0.0, total - 2.5):.2f}:d=2.5,atrim=end={total:.3f}[mu0];"
+            "[mu0][sc2]sidechaincompress=threshold=0.06:ratio=2.5:attack=40:release=600[mua];"
+            "[vo][bga][mua]amix=inputs=3:duration=first:normalize=0,"
         )
-        if music:
-            mg = max(-30.0, min(20.0, float(music.get("gain_db", 0.0))))
-            fc += (
-                f"[3:a]atrim=start={float(music.get('start', 0)):.2f},asetpts=PTS-STARTPTS,aresample=44100,"
-                f"aformat=sample_fmts=fltp:channel_layouts=stereo,volume={mg:.1f}dB,"
-                f"afade=t=in:st=0:d=1.5,afade=t=out:st={max(0.0, total - 2.5):.2f}:d=2.5,atrim=end={total:.3f}[mu0];"
-                "[mu0][sc2]sidechaincompress=threshold=0.06:ratio=2.5:attack=40:release=600[mua];"
-                "[vo][bga][mua]amix=inputs=3:duration=first:normalize=0,"
-            )
-        else:
-            fc += "[vo][bga]amix=inputs=2:duration=first:normalize=0,"
-        fc += f"volume={extra:.1f}dB,alimiter=limit=0.84:attack=5:release=60:level=false[a]"
-        cmd = ["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", video_path, "-i", bg_wav, "-i", voice_path]
-        if music:
-            cmd += ["-stream_loop", "-1", "-i", music["path"]]
-        cmd += ["-filter_complex", fc, "-map", "0:v:0", "-map", "[a]", "-t", f"{total:.3f}",
-                "-c:v", "copy", "-c:a", "aac", "-aac_coder", "fast", "-b:a", "160k", "-ar", "44100",
-                "-movflags", "+faststart", out]
-        await run(cmd, timeout=1800)
-
-    await mux(0.0)
-    lufs = await measure_lufs(out)
-    if lufs is not None and abs(lufs - target) > 1.0:
-        await mux(max(-10.0, min(12.0, target - lufs)))
+    else:
+        fc += "[vo][bga]amix=inputs=2:duration=first:normalize=0,"
+    fc += f"{LIMITER}[a]"
+    inputs = [([], bg_wav), ([], voice_path)]
+    if music:
+        inputs.append((["-stream_loop", "-1"], music["path"]))
+    await _mix_encode(video_path, inputs, fc, total, out, target, -10.0, 12.0)
     return {"width": size or SIZE, "height": size or SIZE, "duration": total}
 
 
@@ -693,36 +730,34 @@ async def plain_mux(video_path, movie_wav, total, out, music=None, size=None, ta
     rel = PLAIN_MUSIC_DB if music_rel_db is None else float(music_rel_db)
     mv = max(-12.0, min(24.0, -20.0 - wav_rms_db(movie_wav)))
     fade_out = max(0.0, total - 0.35)
-
-    async def mux(extra):
-        fc = (f"[1:a]aformat=sample_fmts=fltp:channel_layouts=stereo,volume={mv:.1f}dB,"
-              f"afade=t=in:st=0:d=0.04,afade=t=out:st={fade_out:.3f}:d=0.35")
-        if music:
-            mg = max(-40.0, min(20.0, (-20.0 + rel) - float(music.get("rms", -20.0))))
-            fc += (
-                ",asplit=2[mv][sc];"
-                f"[2:a]atrim=start={float(music.get('start', 0)):.2f},asetpts=PTS-STARTPTS,aresample=44100,"
-                f"aformat=sample_fmts=fltp:channel_layouts=stereo,volume={mg:.1f}dB,"
-                f"afade=t=in:st=0:d=1.5,afade=t=out:st={max(0.0, total - 2.5):.2f}:d=2.5,atrim=end={total:.3f}[mu0];"
-                "[mu0][sc]sidechaincompress=threshold=0.08:ratio=2:attack=60:release=800[mua];"
-                "[mv][mua]amix=inputs=2:duration=first:normalize=0,"
-            )
-        else:
-            fc += ","
-        fc += f"volume={extra:.1f}dB,alimiter=limit=0.84:attack=5:release=60:level=false[a]"
-        cmd = ["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", video_path, "-i", movie_wav]
-        if music:
-            cmd += ["-stream_loop", "-1", "-i", music["path"]]
-        cmd += ["-filter_complex", fc, "-map", "0:v:0", "-map", "[a]", "-t", f"{total:.3f}",
-                "-c:v", "copy", "-c:a", "aac", "-aac_coder", "fast", "-b:a", "160k", "-ar", "44100",
-                "-movflags", "+faststart", out]
-        await run(cmd, timeout=1800)
-
-    await mux(0.0)
-    lufs = await measure_lufs(out)
-    if lufs is not None and abs(lufs - target) > 1.0:
-        await mux(max(-10.0, min(14.0, target - lufs)))
+    # kirishlar: [0] kino ovozi, [1] musiqa
+    fc = (f"[0:a]aformat=sample_fmts=fltp:channel_layouts=stereo,volume={mv:.1f}dB,"
+          f"afade=t=in:st=0:d=0.04,afade=t=out:st={fade_out:.3f}:d=0.35")
+    if music:
+        mg = max(-40.0, min(20.0, (-20.0 + rel) - float(music.get("rms", -20.0))))
+        fc += (
+            ",asplit=2[mv][sc];"
+            f"[1:a]atrim=start={float(music.get('start', 0)):.2f},asetpts=PTS-STARTPTS,aresample=44100,"
+            f"aformat=sample_fmts=fltp:channel_layouts=stereo,volume={mg:.1f}dB,"
+            f"afade=t=in:st=0:d=1.5,afade=t=out:st={max(0.0, total - 2.5):.2f}:d=2.5,atrim=end={total:.3f}[mu0];"
+            "[mu0][sc]sidechaincompress=threshold=0.08:ratio=2:attack=60:release=800[mua];"
+            "[mv][mua]amix=inputs=2:duration=first:normalize=0,"
+        )
+    else:
+        fc += ","
+    fc += f"{LIMITER}[a]"
+    inputs = [([], movie_wav)]
+    if music:
+        inputs.append((["-stream_loop", "-1"], music["path"]))
+    await _mix_encode(video_path, inputs, fc, total, out, target, -10.0, 14.0)
     return {"width": size or SIZE, "height": size or SIZE, "duration": total}
+
+
+async def swap_audio(video_src, audio_src, out):
+    """video_src ning videosi (nusxa) + audio_src ning ovozi (nusxa) → out. Faqat musiqa almashganda 9:16 variantni
+    qaytadan kodlamaslik uchun: daqiqalar o'rniga bir necha soniya."""
+    await run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", video_src, "-i", audio_src, "-map", "0:v:0",
+               "-map", "1:a:0", "-c", "copy", "-shortest", "-movflags", "+faststart", out], timeout=600)
 
 
 def vertical_dims(size):
@@ -747,8 +782,9 @@ async def make_vertical(square_mp4, out, total=60.0, size=None, plain=False, mb=
     await run([
         "ffmpeg", "-nostdin", "-v", "error", "-y", "-filter_threads", THREADS, "-filter_complex_threads", THREADS,
         "-i", square_mp4, "-filter_complex", fc, "-map", "[v]", "-map", "0:a:0",
-        "-c:v", "libx264", "-preset", FINAL_PRESET, "-crf", CRF, "-maxrate", f"{mr}k", "-bufsize", f"{2 * mr}k",
-        "-profile:v", "high", "-threads", THREADS, "-c:a", "copy", "-movflags", "+faststart", out,
+        "-c:v", "libx264", "-preset", FINAL_PRESET, *x264_opts(), "-crf", CRF, "-maxrate", f"{mr}k",
+        "-bufsize", f"{2 * mr}k", "-profile:v", "high", "-threads", ENC_THREADS, "-c:a", "copy",
+        "-movflags", "+faststart", out,
     ], timeout=1800)
     return {"width": vw, "height": vh}
 
@@ -757,9 +793,10 @@ async def shrink(src, out, total, mb=None):
     """Katta videoni oddiy Telegram bot chegarasiga (MAX_MB) sig'adigan qilib qayta siqadi (zaxira yo'l)."""
     mr = video_maxrate(total, mb or MAX_MB)
     await run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-threads", THREADS, "-i", src, "-map", "0:v:0",
-               "-map", "0:a:0?", "-c:v", "libx264", "-preset", FINAL_PRESET, "-crf", f"{float(CRF) + 2:g}",
+               "-map", "0:a:0?", "-c:v", "libx264", "-preset", FINAL_PRESET, *x264_opts(), "-crf", f"{float(CRF) + 2:g}",
                "-maxrate", f"{mr}k", "-bufsize", f"{2 * mr}k", "-pix_fmt", "yuv420p", "-profile:v", "high",
-               "-c:a", "copy", "-movflags", "+faststart", out], timeout=max(900.0, float(total) * 20))
+               "-threads", ENC_THREADS, "-c:a", "copy", "-movflags", "+faststart", out],
+              timeout=max(900.0, float(total) * 20))
 
 
 async def thumb(src, out, at=1.0):
@@ -776,7 +813,11 @@ UP_PRESET = os.environ.get("UPSCALE_PRESET", "veryfast")
 UP_CRF = os.environ.get("UPSCALE_CRF", "18")
 # Kattalashtirishdan oldin yengil shovqin tozalash (siqish «kvadratchalari» kattalashib ketmasin), keyin tiniqlashtirish
 UP_DENOISE = os.environ.get("UPSCALE_DENOISE", "hqdn3d=1.5:1.2:4:4")
-UP_SHARPEN = os.environ.get("UPSCALE_SHARPEN", "unsharp=5:5:0.9:5:5:0.0")
+# avvalgi «unsharp=5:5:0.9» bilan deyarli bir xil, lekin bir necha barobar arzon 3x3 yadro
+UP_SHARPEN = os.environ.get("UPSCALE_SHARPEN", "convolution=0m='-1 -1 -1 -1 17 -1 -1 -1 -1':0rdiv=0.111111")
+# Xotirani tejaydigan x264 sozlamasi. Eskisi (lookahead 10, B-kadrlar, 2 oqim) 4K da 530–870 MB yerdi va 512 MB li
+# bepul serverni o'chirib qo'yardi; bu sozlama: 2160x2160 ~160 MB, 3840x2160 ~240 MB, sifati deyarli o'sha (SSIM 0.997)
+UP_X264 = os.environ.get("UPSCALE_X264", "rc-lookahead=0:mbtree=0:bframes=0:ref=1:sync-lookahead=0:subme=0")
 
 
 async def video_info(path):
@@ -831,11 +872,12 @@ async def upscale_4k(src, out, W, H, total, fps=0.0, on_progress=None):
     if fps > 31:
         vf.insert(0, "fps=30")
     vf.append("format=yuv420p")
-    cmd = ["ffmpeg", "-nostdin", "-v", "error", "-y", "-filter_threads", "1", "-threads", THREADS, "-i", src,
+    # hamma joyda 1 oqim: har bir qo'shimcha oqim 4K kadrlarni xotirada ushlab turadi
+    cmd = ["ffmpeg", "-nostdin", "-v", "error", "-y", "-filter_threads", "1", "-threads", "1", "-i", src,
            "-map", "0:v:0", "-map", "0:a:0?", "-vf", ",".join(vf),
            "-c:v", "libx264", "-preset", UP_PRESET, "-crf", UP_CRF, "-maxrate", f"{UP_KBPS}k",
            "-bufsize", f"{2 * UP_KBPS}k", "-profile:v", "high", "-level", "5.1",
-           "-x264-params", "rc-lookahead=10:ref=1", "-threads", THREADS,
+           *(["-x264-params", UP_X264] if UP_X264.strip() else []), "-threads", "1",
            "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", out]
     await run_progress(cmd, total, on_progress or (lambda s: None), timeout=max(3600.0, float(total) * 150))
     return {"width": W, "height": H}

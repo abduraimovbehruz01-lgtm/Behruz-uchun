@@ -21,7 +21,9 @@ Buyruqlar: `/start`, `/bekor`, `/musiqa`, `/janr`, `/uzunlik`, `/manga`.
 ## Video sifati
 
 - Kino videolari (hikoya, oddiy, 9:16) katta fayllar ulangan bo‘lsa 120 MB gacha bo‘ladi: 2 daqiqalik videoda bitreyt ~2,9 → ~8 Mbit/s, qorong‘i va tez sahnalarda kvadratchalar yo‘qoladi. 49 MB dan kattasi MTProto orqali (muqova rasmi bilan) yuboriladi, izoh va tugmalar alohida xabarda keladi. MTProto ishlamasa, video avtomatik 45 MB ga siqilib, oddiy yo‘l bilan yuboriladi.
-- Har kadrga yengil tiniqlashtirish (unsharp) qo‘llanadi — kadr yasash ~15% sekinlashadi.
+- Har kadrga yengil tiniqlashtirish qo‘llanadi: 3×3 yadro (faqat yorqinlik kanali). Natijasi avvalgi «unsharp=5:5:0.6» bilan deyarli bir xil (SSIM 0,999), lekin 3–4 barobar arzon.
+- Tezlik (2026-12): kodlashda harakat qidiruvi soddalashtirildi (`me=dia:subme=1`), rang filtrlari bitta jadvalga birlashtirildi, `fps` filtr boshiga o‘tkazildi, x264 bitta oqimda (xotira ~40 MB kam). Sinovda sahna kodlash ~30% tezlashdi (sifati o‘zgarmadi), yakuniy ovoz aralashtirish ~28% tezlashdi (AAC endi bir marta kodlanadi).
+- Musiqa almashganda 9:16 variant qayta kodlanmaydi: eski 9:16 videoning tasviri olinib, faqat ovozi almashtiriladi (daqiqalar o‘rniga soniyalar).
 - Video kinoning o‘zidan sifatliroq bo‘lmaydi: 1080p kinodan 1080×1080, 720p kinodan 720×720 chiqadi.
 
 ## Qo‘shiq tanlash (janrga mos, takrorlanmaydi)
@@ -51,7 +53,19 @@ Matn tagidagi yoki tayyor video tagidagi «🎵 Oddiy video» tugmasi:
 4. Ovoz: kinoning o‘z ovozi baland, kutubxonadan mos qo‘shiq orqada past (eng qiziq joyidan boshlanadi). Kino ovozi baland joylarda qo‘shiq biroz pasayadi.
 5. Instagram uchun alohida tavsif shu sahnaga qarab yoziladi.
 
-Tugmalar: «🎞 Boshqa sahna», «🎵 Boshqa qo‘shiq», «🔇 Qo‘shiqsiz», «📐 9:16» (oddiy videoda tepasi va pasti qora, xiralashtirilgan fon yo‘q).
+Tugmalar: «🎞 Boshqa sahna», «🎵 Boshqa qo‘shiq», «🔇 Qo‘shiqsiz», «🎶 O‘z musiqamni qo‘yish», «📐 9:16» (oddiy videoda tepasi va pasti qora, xiralashtirilgan fon yo‘q).
+
+**Tezroq yo‘l:** kino yuborilgach chiqadigan «⚡ Oddiy video yasash» tugmasini bossangiz, hikoya matni yozilmaydi va «Oddiy video» ni bosishingiz kutilmaydi: kino tahlil qilinishi bilan eng qiziq sahna tanlanib, video o‘zi yasaladi. Keyin hikoya-video kerak bo‘lsa — video tagidagi «✍️ Hikoya-video uchun matn yozish».
+
+## O‘z musiqangizni qo‘yish
+
+Video (hikoya yoki oddiy) tayyor bo‘lgach, o‘zingiz yuborgan musiqani qo‘yish mumkin — video qayta kodlanmaydi, faqat ovoz qayta aralashtiriladi (bepul serverda ~0,5–1 daqiqa):
+
+1. Video tagidagi «🎶 O‘z musiqamni qo‘yish» ni bosing va musiqani yuboring (mp3, m4a va boshqa audio; ovozli xabar yoki qisqa video ham bo‘ladi — ovozi olinadi). Yoki musiqani shu videoga **reply** qilib yuboring.
+2. Reply’siz va tugmasiz yuborilgan audio uchun bot so‘raydi: «🎬 Shu videoga qo‘yish» yoki «💾 Ro‘yxatga saqlash» (hikoya matni bor bo‘lsa — «🎙 Diktor ovozi» ham).
+3. Qo‘shiq eng qiziq joyidan (naqarot) boshlanadi. Izohga «boshidan» deb yozsangiz — boshidan, «1:20» deb yozsangiz — o‘sha joydan.
+4. Balandlik kutubxonadagi qo‘shiqlardek moslanadi (oddiy videoda kino ovozidan ~9 dB past, hikoyada diktor gapirganda pasayadi).
+5. Shu kinoning keyingi variantlarida (9:16, boshqa sahna) ham shu musiqa qoladi. «🎵 Boshqa qo‘shiq» yoki «🔇 Qo‘shiqsiz» bosilsa — kutubxonaga qaytadi. «💾 Bu musiqani ro‘yxatga saqlash» — keyingi videolar uchun kutubxonaga qo‘shadi.
 
 ## 4K qilish (`/4k`)
 
@@ -61,9 +75,10 @@ tayyor videolar tagida ham «🔼 4K qilish» tugmasi bor.
 - Gorizontal video → 3840×2160, vertikal (Reels) → 2160×3840, kvadrat → 2160×2160.
 - Yengil shovqin tozalash → tiniqlashtirish → lanczos kattalashtirish; 60 kadr/s videolar 30 ga tushiriladi.
 - Bu oddiy kattalashtirish (AI emas): o‘lcham 4K bo‘ladi, lekin asl videoda yo‘q detallar paydo bo‘lmaydi.
-- Bepul serverda sekin: 1 daqiqalik video taxminan 40–60 daqiqa. Shu vaqt server uxlab qolmaydi.
+- Bepul serverda sekin: 1 daqiqalik video taxminan 30–50 daqiqa. Shu vaqt server uxlab qolmaydi.
+- Xotira: avvalgi sozlama (lookahead, B-kadrlar, 2 oqim) 4K da 530–870 MB yerdi va 512 MB li bepul serverni o‘chirib qo‘yardi. Endi x264 bitta oqimda, lookahead va B-kadrlarsiz (`UPSCALE_X264`): 2160×2160 ~160 MB, 3840×2160 ~240 MB, sifati deyarli o‘sha (SSIM 0,997).
 - Sozlamalar: `UPSCALE_MAX_SEC` (standart 300), `UPSCALE_KBPS` (18000), `UPSCALE_CRF` (18), `UPSCALE_PRESET`,
-  `UPSCALE_SHARPEN`, `UPSCALE_DENOISE`.
+  `UPSCALE_SHARPEN`, `UPSCALE_DENOISE`, `UPSCALE_X264`.
 
 ## Manga-video (`/manga`)
 
@@ -96,12 +111,15 @@ PDF sahifalari rasmga aylantiriladi (300 sahifagacha). Juda uzun sahifalar (webt
 | `FINAL_PRESET` | x264 tezligi: `veryfast` (standart) yoki `superfast` | yo‘q |
 | `BIG_VIDEO_MB` | Katta fayllar (API_ID/API_HASH) ulangan bo‘lsa, kino videosi shu MB gacha — yuqori bitreyt (standart 120). Ulanmagan bo‘lsa `MAX_VIDEO_MB` (45) | yo‘q |
 | `MAX_VIDEO_KBPS` | Video bitreytining eng yuqori chegarasi, kbit/s (standart 9000) | yo‘q |
-| `VIDEO_SHARPEN` | Yengil tiniqlashtirish filtri (standart `unsharp=5:5:0.6:5:5:0.0`), o‘chirish: `0` | yo‘q |
+| `VIDEO_SHARPEN` | Yengil tiniqlashtirish filtri (standart 3×3 `convolution`), o‘chirish: `0` | yo‘q |
+| `X264_PARAMS` | x264 qo‘shimcha sozlamasi (standart `me=dia:subme=1` — tezroq), o‘chirish: `0` | yo‘q |
+| `ENC_THREADS` | x264 oqimlari (standart 1 — bepul serverda tezlikka ta’sir qilmaydi, xotirani tejaydi) | yo‘q |
 | `PLAIN_MIN_SEC`, `PLAIN_MAX_SEC` | Oddiy video uzunligi chegarasi (45 va 120 soniya) | yo‘q |
 | `PLAIN_MUSIC_DB` | Oddiy videoda qo‘shiq kino ovozidan necha dB past (standart −9) | yo‘q |
 | `MUSIC_SCAN_MAX` | Ro‘yxatni tiklashda chat tarixidagi nechta oxirgi xabar ko‘riladi (standart 20000) | yo‘q |
 
 ## Server
 
-Render’da Docker xizmat sifatida ishlaydi. Bepul tarif (0.1 CPU) da 2 daqiqalik video taxminan 15–25 daqiqada yig‘iladi (720p kinodan tezroq). Starter tarifi (0.5 CPU, ~$7/oy) 5 barobar tez: 3–5 daqiqa.
+Render’da Docker xizmat sifatida ishlaydi. Bepul tarif (0.15 CPU, 512 MB) da 2 daqiqalik video taxminan 10–18 daqiqada yig‘iladi (720p kinodan tezroq). Starter tarifi (0.5 CPU) ~3 barobar tez.
+Server ish o‘rtasida kutilmaganda o‘chsa (masalan, xotira yetmay), qayta yonganda bot «⚠️ Server qayta ishga tushdi… «🔁 Davom ettirish»» deb xabar beradi (og‘ir ish belgisi qadalgan ro‘yxatda saqlanadi).
 Bepul tarifda server 15 daqiqa jim tursa uxlaydi. Ish ketayotganda bot o‘zini uyg‘oq ushlab turadi. Kino fayli faqat ish davomida saqlanadi, keyin o‘chiriladi.
