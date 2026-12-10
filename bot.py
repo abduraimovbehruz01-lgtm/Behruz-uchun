@@ -2397,6 +2397,27 @@ async def on_startup():
         log.info("ffmpeg: %s", (out.decode("utf-8", "ignore").splitlines() or ["?"])[0])
     except Exception as e:
         log.warning("ffmpeg versiyasi aniqlanmadi: %r", e)
+
+    async def selftest():
+        """Rang/tiniqlik filtrlari va x264 sozlamalari shu serverdagi ffmpeg bilan ishlashini kichik namunada tekshiradi
+        (natija logda: «ffmpeg sozlamalari tekshirildi ✅» yoki xato)."""
+        await asyncio.sleep(20)
+        d = os.path.join(WORK_DIR, "selftest")
+        os.makedirs(d, exist_ok=True)
+        try:
+            src, v, a = (os.path.join(d, x) for x in ("src.mp4", "v.mp4", "a.wav"))
+            await video.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=24",
+                             "-f", "lavfi", "-i", "sine=f=300:r=44100", "-t", "1", "-c:v", "libx264", "-preset",
+                             "ultrafast", "-c:a", "aac", src], timeout=120)
+            async with HEAVY:
+                await video.render_shot(src, 0.0, 12, v, a, True, [], 2000, 360, grade=True)
+                await video.upscale_4k(v, os.path.join(d, "u.mp4"), 720, 720, 0.5)
+            log.info("ffmpeg sozlamalari tekshirildi ✅")
+        except Exception as e:
+            log.error("ffmpeg sozlamalarida xato: %r", e)
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+    asyncio.create_task(selftest())
     if OWNER_IDS:
         async def preload():
             """Qo'shiqlar ro'yxatini oldindan o'qiydi (kerak bo'lsa — fonda tiklaydi), birinchi kino kelguncha tayyor.
