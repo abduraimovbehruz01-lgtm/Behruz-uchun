@@ -188,6 +188,9 @@ MUSIC_DIR = os.path.join(WORK_DIR, "music")
 UP_WAIT: dict[int, float] = {}        # uid → /4k bosilgan vaqt: keyingi yuborilgan video 4K qilinadi
 UP_ACTIVE: set[str] = set()           # hozir 4K qilinayotgan ishlar (server uxlab qolmasligi uchun)
 UP_MAX_SEC = int(os.environ.get("UPSCALE_MAX_SEC", "300"))   # 4K qilinadigan videoning eng uzuni (soniya)
+# 3840×2160 uchun kerakli bo'sh xotira (MB). Yetmasa — 2560×1440. UPSCALE_FORCE_4K=1 — tekshirmasdan har doim 4K
+UP_BIG_NEED_MB = int(os.environ.get("UPSCALE_BIG_NEED_MB", "380"))
+UP_FORCE_4K = os.environ.get("UPSCALE_FORCE_4K", "0") == "1"
 MUSIC_WAIT: dict[int, dict] = {}      # uid → {"plain": bool, "t": vaqt}: «O'z musiqam» bosilgan — keyingi audio videoga
 OWN_WAIT_SEC = 30 * 60                # «O'z musiqam» bosilgandan keyin shuncha vaqt musiqa kutiladi
 OWN_OFFER_SEC = 6 * 3600              # video tayyor bo'lgach shuncha vaqt ichida kelgan audio uchun «videoga qo'yaymi?»
@@ -1719,7 +1722,22 @@ async def upscale_job(uid, chat_id, src=None, path=None, job=None):
         if HEAVY.locked():
             await st.set("⏳ Boshqa video yig‘ilyapti — navbat kelishi bilan 4K ni boshlayman…", force=True)
         out = os.path.join(d, "video_4k.mp4")
+        mem_note = ""
         async with HEAVY:
+            # 3840×2160 (gorizontal/vertikal) ffmpeg 7 da ~330 MB xotira so'raydi; bot o'zi ~200 MB. 512 MB li bepul
+            # serverda yetmaydi va server o'chib qoladi — shunda 2560×1440 (2K) qilinadi. Kvadrat 2160×2160 — ~190 MB.
+            if W * H > 2160 * 2160 and not UP_FORCE_4K:
+                room = video.mem_room()
+                if room is None or room < UP_BIG_NEED_MB * 1048576:
+                    W2, H2, f2 = video.dims_4k(w, h, 2560, 1440)
+                    log.info("4K: xotira yetmaydi (bo'sh: %s MB) — %dx%d", room // 1048576 if room else "?", W2, H2)
+                    if f2 <= 1.05:
+                        return await st.set(f"ℹ️ Bu video {w}×{h}. Bepul serverda xotira (512 MB) 3840×2160 uchun "
+                                            "yetmaydi, video esa allaqachon 2K dan katta — kattalashtirib bo‘lmadi.",
+                                            force=True)
+                    W, H = W2, H2
+                    mem_note = ("\nℹ️ Bepul serverda xotira (512 MB) 3840×2160 uchun yetmaydi, shuning uchun 2K "
+                                "(2560×1440) qildim. Kvadrat videolar to‘liq 4K (2160×2160) bo‘ladi.")
             t0 = time.time()
 
             def prog(sec):
@@ -1731,14 +1749,15 @@ async def upscale_job(uid, chat_id, src=None, path=None, job=None):
                 if pct > 0.03:
                     left = el / pct - el
                     eta = f", qoldi ~{int(left // 60) + 1} daqiqa"
-                st.soon(f"🔼 4K qilinmoqda ({w}×{h} → {W}×{H}): {int(pct * 100)}%{eta}")
+                st.soon(f"🔼 Kattalashtirilmoqda ({w}×{h} → {W}×{H}): {int(pct * 100)}%{eta}")
 
-            await st.set(f"🔼 4K qilinmoqda ({w}×{h} → {W}×{H})… Bepul serverda bu biroz vaqt oladi.", force=True)
+            await st.set(f"🔼 Kattalashtirilmoqda ({w}×{h} → {W}×{H})… Bepul serverda bu biroz vaqt oladi.", force=True)
             await video.upscale_4k(path, out, W, H, dur, info["fps"], prog)
             log.info("4K %dx%d→%dx%d %.0fs ichida", w, h, W, H, time.time() - t0)
-        note = f"✅ 4K tayyor: {W}×{H} ({human_mb(os.path.getsize(out))})"
+        label = "4K" if W * H >= 2160 * 2160 else "2K"
+        note = f"✅ {label} tayyor: {W}×{H} ({human_mb(os.path.getsize(out))})" + mem_note
         if min(w, h) < 720:
-            note += "\n⚠️ Asl video past sifatli edi — o‘lcham 4K, lekin mayda detallar baribir xiraroq."
+            note += f"\n⚠️ Asl video past sifatli edi — o‘lcham {label}, lekin mayda detallar baribir xiraroq."
         await st.set("📤 Yuborilmoqda…", force=True)
         holder = SimpleNamespace(dir=d, chat_id=chat_id, msg_id=src.msg_id if src else (job.msg_id if job else None))
         await send_result(holder, out, dur, W, H, note, [], st)

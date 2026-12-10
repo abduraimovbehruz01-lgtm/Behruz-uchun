@@ -41,8 +41,8 @@ THREADS = os.environ.get("FFMPEG_THREADS", "2")  # o'qish va filtr oqimlari
 ENC_THREADS = os.environ.get("ENC_THREADS", "1")
 FINAL_PRESET = os.environ.get("FINAL_PRESET", "veryfast")
 # Harakat qidiruvi soddalashtirilgan (diamond, subme=1): sinovda 15–25% tezroq, sifati (SSIM) o'zgarmadi.
-# O'chirish: X264_PARAMS=0
-X264_FAST = os.environ.get("X264_PARAMS", "me=dia:subme=1").strip()
+# rc-lookahead 10 → 5: sifat o'sha-o'sha, xotira 20–33 MB kam (512 MB li serverda muhim). O'chirish: X264_PARAMS=0
+X264_FAST = os.environ.get("X264_PARAMS", "me=dia:subme=1:rc-lookahead=5").strip()
 X264_FAST = "" if X264_FAST.lower() in ("0", "off", "none", "yo'q") else X264_FAST
 CRF = os.environ.get("VIDEO_CRF", "19")
 MAX_MB = float(os.environ.get("MAX_VIDEO_MB", "45"))  # oddiy Telegram bot 50 MB gacha video yubora oladi
@@ -853,13 +853,36 @@ async def video_info(path):
     return {"width": w, "height": h, "fps": fps, "duration": dur}
 
 
-def dims_4k(w, h):
+def dims_4k(w, h, long_side=3840, short_side=2160):
     """4K o'lchami: gorizontal → 3840x2160 ichiga, vertikal → 2160x3840 ichiga, kvadrat → 2160x2160.
-    Qaytaradi (eni, bo'yi, kattalashtirish koeffitsienti)."""
+    long_side/short_side bilan boshqa o'lcham (masalan, 2K: 2560/1440). Qaytaradi (eni, bo'yi, koeffitsient)."""
     if not w or not h:
         return 0, 0, 0.0
-    f = min(3840 / w, 2160 / h) if w >= h else min(2160 / w, 3840 / h)
+    f = min(long_side / w, short_side / h) if w >= h else min(short_side / w, long_side / h)
     return int(round(w * f / 2)) * 2, int(round(h * f / 2)) * 2, f
+
+
+def mem_room():
+    """Konteynerda yana qancha xotira bor (bayt): chegara − qaytarib olinmaydigan (anon) xotira. Bilinmasa — None.
+    Fayl keshi hisobga olinmaydi: tizim uni kerak bo'lganda o'zi bo'shatadi."""
+    try:
+        if os.path.exists("/sys/fs/cgroup/memory.max"):                     # cgroup v2
+            lim = open("/sys/fs/cgroup/memory.max").read().strip()
+            if not lim.isdigit():
+                return None
+            stat = dict(x.split()[:2] for x in open("/sys/fs/cgroup/memory.stat") if len(x.split()) >= 2)
+            used = int(stat.get("anon", 0)) + int(stat.get("shmem", 0)) + int(stat.get("kernel_stack", 0))
+            return int(lim) - used
+        base = "/sys/fs/cgroup/memory/"
+        if os.path.exists(base + "memory.limit_in_bytes"):                  # cgroup v1
+            lim = int(open(base + "memory.limit_in_bytes").read().strip())
+            if lim > 1 << 45:
+                return None
+            stat = dict(x.split()[:2] for x in open(base + "memory.stat") if len(x.split()) >= 2)
+            return lim - int(stat.get("total_rss", stat.get("rss", 0)))
+    except (OSError, ValueError):
+        return None
+    return None
 
 
 async def upscale_4k(src, out, W, H, total, fps=0.0, on_progress=None):

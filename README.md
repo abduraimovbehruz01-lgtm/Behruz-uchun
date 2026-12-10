@@ -76,7 +76,8 @@ tayyor videolar tagida ham «🔼 4K qilish» tugmasi bor.
 - Yengil shovqin tozalash → tiniqlashtirish → lanczos kattalashtirish; 60 kadr/s videolar 30 ga tushiriladi.
 - Bu oddiy kattalashtirish (AI emas): o‘lcham 4K bo‘ladi, lekin asl videoda yo‘q detallar paydo bo‘lmaydi.
 - Bepul serverda sekin: 1 daqiqalik video taxminan 30–50 daqiqa. Shu vaqt server uxlab qolmaydi.
-- Xotira: avvalgi sozlama (lookahead, B-kadrlar, 2 oqim) 4K da 530–870 MB yerdi va 512 MB li bepul serverni o‘chirib qo‘yardi. Endi x264 bitta oqimda, lookahead va B-kadrlarsiz (`UPSCALE_X264`): 2160×2160 ~160 MB, 3840×2160 ~240 MB, sifati deyarli o‘sha (SSIM 0,997).
+- Xotira: avvalgi sozlama (lookahead, B-kadrlar, 2 oqim) 4K da 530–870 MB yerdi va 512 MB li bepul serverni o‘chirib qo‘yardi. Endi x264 bitta oqimda, lookahead va B-kadrlarsiz (`UPSCALE_X264`): 2160×2160 ~160 MB, sifati deyarli o‘sha (SSIM 0,997).
+- Gorizontal/vertikal video (3840×2160) uchun ffmpeg 7 ~330 MB, bot o‘zi ~200 MB so‘raydi — 512 MB li serverda yetmaydi. Shuning uchun bo‘sh xotira `UPSCALE_BIG_NEED_MB` (380) dan kam bo‘lsa, 2K (2560×1440) qilinadi va bu izohda aytiladi. Kvadrat videolar (bot yasaganlari) to‘liq 4K. Kattaroq tarifda (masalan, 2 GB) o‘zi 3840×2160 qiladi; `UPSCALE_FORCE_4K=1` — tekshiruvsiz.
 - Sozlamalar: `UPSCALE_MAX_SEC` (standart 300), `UPSCALE_KBPS` (18000), `UPSCALE_CRF` (18), `UPSCALE_PRESET`,
   `UPSCALE_SHARPEN`, `UPSCALE_DENOISE`, `UPSCALE_X264`.
 
@@ -112,7 +113,7 @@ PDF sahifalari rasmga aylantiriladi (300 sahifagacha). Juda uzun sahifalar (webt
 | `BIG_VIDEO_MB` | Katta fayllar (API_ID/API_HASH) ulangan bo‘lsa, kino videosi shu MB gacha — yuqori bitreyt (standart 120). Ulanmagan bo‘lsa `MAX_VIDEO_MB` (45) | yo‘q |
 | `MAX_VIDEO_KBPS` | Video bitreytining eng yuqori chegarasi, kbit/s (standart 9000) | yo‘q |
 | `VIDEO_SHARPEN` | Yengil tiniqlashtirish filtri (standart 3×3 `convolution`), o‘chirish: `0` | yo‘q |
-| `X264_PARAMS` | x264 qo‘shimcha sozlamasi (standart `me=dia:subme=1` — tezroq), o‘chirish: `0` | yo‘q |
+| `X264_PARAMS` | x264 qo‘shimcha sozlamasi (standart `me=dia:subme=1:rc-lookahead=5` — tezroq va kam xotira), o‘chirish: `0` | yo‘q |
 | `ENC_THREADS` | x264 oqimlari (standart 1 — bepul serverda tezlikka ta’sir qilmaydi, xotirani tejaydi) | yo‘q |
 | `PLAIN_MIN_SEC`, `PLAIN_MAX_SEC` | Oddiy video uzunligi chegarasi (45 va 120 soniya) | yo‘q |
 | `PLAIN_MUSIC_DB` | Oddiy videoda qo‘shiq kino ovozidan necha dB past (standart −9) | yo‘q |
