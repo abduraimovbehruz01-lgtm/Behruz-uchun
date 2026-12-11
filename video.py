@@ -2,12 +2,16 @@
 import asyncio
 import glob
 import json
+import logging
 import math
 import os
 import re
+import sys
 import wave
 
 import numpy as np
+
+log = logging.getLogger("video")
 
 FPS = 24
 SIZE = int(os.environ.get("VIDEO_SIZE", "1080"))  # kvadrat tomoni: 1080x1080 (Instagram uchun eng yaxshi sifat)
@@ -720,13 +724,253 @@ async def final_mux(video_path, bg_wav, voice_path, v_start, v_end, total, out, 
     return {"width": size or SIZE, "height": size or SIZE, "duration": total}
 
 
-PLAIN_MUSIC_DB = float(os.environ.get("PLAIN_MUSIC_DB", "-9"))  # oddiy videoda qo'shiq kino ovozidan shuncha past
+PLAIN_MUSIC_DB = float(os.environ.get("PLAIN_MUSIC_DB", "-9"))  # (eski usul) qo'shiq kino ovozidan shuncha past
+
+# ---------------- Oddiy video: qo'shiq + faqat personajlar ovozi ----------------
+# Qo'shiq doim bir xil balandlikda turadi va faqat personajlar gapirganda biroz (PLAIN_DUCK_DB) pasayadi.
+# Kinoning orqa fon ovozi (musiqasi, shovqin, portlashlar) eshitilmaydi: kinodan faqat personajlar ovozi olinadi —
+# 5.1 kinoda markaziy kanal (dialog o'sha yerda), stereoda esa markaz ajratiladi (gap odatda o'rtada, orqa fon
+# musiqasi chap-o'ngga yoyilgan) — va u ham faqat gap paytida eshitiladi. Gap joylarini Silero VAD topadi (vad.py).
+# Qo'shiqsiz videoda (yoki PLAIN_BG=1 bo'lsa) kino ovozi avvalgidek to'liq qoladi.
+PLAIN_BG = os.environ.get("PLAIN_BG", "0").strip().lower() in ("1", "on", "ha", "yes", "true")
+PLAIN_MUSIC_RMS = float(os.environ.get("PLAIN_MUSIC_RMS", "-19"))  # qo'shiq balandligi (dBFS, butun qo'shiq o'rtachasi)
+PLAIN_DUCK_DB = float(os.environ.get("PLAIN_DUCK_DB", "5"))        # personajlar gapirganda qo'shiq shuncha pasayadi
+PLAIN_VOICE_RMS = float(os.environ.get("PLAIN_VOICE_RMS", "-15"))  # personajlar ovozi (gap paytida, dBFS)
+DIALOG_FILTER = os.environ.get("DIALOG_FILTER", "dialoguenhance=original=0:enhance=1:voice=8")
+DIALOG_FILTER = "" if DIALOG_FILTER.strip().lower() in ("", "0", "off", "yo'q") else DIALOG_FILTER
+DIALOG_DELAY = 1536   # dialoguenhance kechikishi, namunada (44.1/48 kHz da FFT 2048 − 512): kesib tashlanadi
+VAD_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "vad.py")
+ENV_SR = 8000         # balandlik egri chiziqlari (gate/duck) shu chastotada yoziladi
 
 
-async def plain_mux(video_path, movie_wav, total, out, music=None, size=None, target=-14.0, music_rel_db=None):
-    """Oddiy video: kino ovozi asosiy (baland), qo'shiq orqada past; kino baland joylarda qo'shiq yana biroz pasayadi.
-    Video nusxalanadi (qayta kodlanmaydi). music: {"path", "start", "rms"}"""
+async def stream_layout(movie):
+    """Kinoning birinchi ovoz oqimi: (kanallar soni, joylashuv), masalan (6, "5.1(side)")."""
+    try:
+        out, _ = await run(["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries",
+                            "stream=channels,channel_layout", "-of", "json", movie], timeout=120)
+        st = (json.loads(out or b"{}").get("streams") or [{}])[0]
+        return int(st.get("channels") or 0), str(st.get("channel_layout") or "")
+    except (FFError, ValueError):
+        return 0, ""
+
+
+def has_center(channels, layout):
+    return channels >= 5 or layout.split("(")[0] in ("3.0", "3.1", "4.0", "4.1", "3.1.2")
+
+
+async def center_channel(movie, t0, dur, out):
+    """5.1/7.1 kinoning markaziy kanali (personajlar ovozi deyarli faqat shu yerda) → mono WAV.
+    Kinoda markaz kanali bo'lmasa — False."""
+    ch, lay = await stream_layout(movie)
+    if not has_center(ch, lay):
+        return False
+    await run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-ss", f"{max(0.0, t0):.3f}", "-i", movie, "-map", "0:a:0",
+               "-vn", "-sn", "-dn", "-af",
+               f"pan=mono|c0=FC,aresample=44100,atrim=0:{dur:.4f},apad=whole_dur={dur:.4f}",
+               "-c:a", "pcm_s16le", "-t", f"{dur:.4f}", out], timeout=900)
+    return True
+
+
+async def center_extract(movie_wav, dur, out):
+    """Stereo kino ovozidan markazni ajratadi: personajlar ovozi qoladi, chap-o'ngga yoyilgan orqa fon kamayadi.
+    Filtr kechikishi (DIALOG_DELAY) kesiladi — ovoz lab harakati bilan aniq mos tushadi."""
+    if DIALOG_FILTER:
+        af = (f"aformat=channel_layouts=stereo,{DIALOG_FILTER},pan=mono|c0=FC,"
+              f"atrim=start_sample={DIALOG_DELAY},asetpts=PTS-STARTPTS")
+    else:
+        af = "aformat=channel_layouts=stereo,pan=mono|c0=0.5*c0+0.5*c1"
+    await run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", movie_wav, "-af",
+               f"{af},atrim=0:{dur:.4f},apad=whole_dur={dur:.4f}", "-c:a", "pcm_s16le", "-t", f"{dur:.4f}", out],
+              timeout=900)
+
+
+def _read_mono16(path):
+    with wave.open(path) as w:
+        return w.getframerate(), np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
+
+
+async def speech_probs(wav16):
+    """Silero VAD (alohida jarayonda): har 32 ms da gap ehtimoli. Ishlamasa — None."""
+    try:
+        out, _ = await run([sys.executable, VAD_SCRIPT, wav16], timeout=900)
+        d = json.loads(out)
+        return float(d["hop"]), np.asarray(d["p"], dtype=np.float32)
+    except asyncio.CancelledError:
+        raise
+    except Exception as e:
+        log.warning("Silero VAD ishlamadi, balandlik bo'yicha aniqlanadi: %r", e)
+        return None
+
+
+def energy_probs(wav16, hop_s=0.032):
+    """Zaxira usul: markazi ajratilgan ovozda gap atrofidagidan ancha baland — balandlik bo'yicha 0/1."""
+    sr, x = _read_mono16(wav16)
+    hop = max(1, int(sr * hop_s))
+    n = len(x) // hop
+    if n < 4:
+        return hop_s, np.zeros(0, np.float32)
+    db = 10 * np.log10((x[: n * hop].reshape(n, hop) ** 2).mean(axis=1) + 1e-10)
+    thr = max(float(np.percentile(db, 15)) + 10.0, float(np.percentile(db, 95)) - 22.0, -55.0)
+    return hop / sr, (db >= thr).astype(np.float32)
+
+
+def speech_segments(p, hop, thr=0.5, neg=0.35, min_speech=0.25, min_gap=0.35):
+    """Ehtimollardan gap oraliqlari [[boshi, oxiri], ...] (soniya): thr dan oshsa boshlanadi, neg dan pastda
+    min_gap davom etsa tugaydi (Silero'ning o'z usuli kabi)."""
+    segs, start, last = [], None, 0.0
+    for i, v in enumerate(p):
+        t = i * hop
+        if v >= thr:
+            if start is None:
+                start = t
+            last = t + hop
+        elif start is not None and v < neg and t - last >= min_gap:
+            segs.append([start, last])
+            start = None
+    if start is not None:
+        segs.append([start, last])
+    return [[round(a, 3), round(b, 3)] for a, b in segs if b - a >= min_speech]
+
+
+def speech_rms(wav16, segs):
+    sr, x = _read_mono16(wav16)
+    parts = [x[int(a * sr): int(b * sr)] for a, b in segs]
+    parts = [q for q in parts if len(q)]
+    if not parts:
+        return -60.0
+    y = np.concatenate(parts)
+    return float(10 * np.log10(np.mean(y.astype(np.float64) ** 2) + 1e-12))
+
+
+async def plain_voice(movie_wav, total, src=None):
+    """Sahnadan personajlar ovozi (mono WAV), gap oraliqlari va gap balandligi (dBFS). Natija movie_wav yonida
+    saqlanadi — faqat qo'shiq almashganda qayta hisoblanmaydi. src: (kino fayli, sahna boshi)."""
+    base = os.path.splitext(movie_wav)[0]
+    voice, meta, wav16 = base + "_voice.wav", base + "_voice.json", base + "_voice16.wav"
+    st = os.stat(movie_wav)
+    key = (f"{st.st_mtime_ns}:{st.st_size}:{total:.3f}:{DIALOG_FILTER}:"
+           f"{src[0] if src else ''}:{float(src[1]) if src else 0:.3f}")
+    try:
+        with open(meta, encoding="utf-8") as f:
+            m = json.load(f)
+        if m.get("key") == key and os.path.exists(voice):
+            return voice, m["segs"], float(m["rms"])
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    how = ""
+    if src and src[0] and os.path.exists(src[0]):
+        try:
+            if await center_channel(src[0], float(src[1]), total, voice):
+                how = "5.1 markaz kanali"
+        except FFError as e:
+            log.warning("markaz kanalini olib bo'lmadi: %r", e)
+    if not how:
+        await center_extract(movie_wav, total, voice)
+        how = "stereo markazi" if DIALOG_FILTER else "mono"
+    try:
+        await voice_to_wav(voice, wav16)
+        pr = await speech_probs(wav16)
+        if pr is None:
+            hop, p = energy_probs(wav16)
+            how += ", balandlik bo'yicha"
+        else:
+            hop, p = pr
+            how += ", Silero VAD"
+        segs = speech_segments(p, hop)
+        rms = speech_rms(wav16, segs)
+    finally:
+        try:
+            os.remove(wav16)
+        except OSError:
+            pass
+    try:
+        with open(meta, "w", encoding="utf-8") as f:
+            json.dump({"key": key, "segs": segs, "rms": rms, "how": how}, f)
+    except OSError:
+        pass
+    log.info("personajlar ovozi: %s — %d ta gap, jami %.0f s, %.1f dBFS", how, len(segs),
+             sum(b - a for a, b in segs), rms)
+    return voice, segs, rms
+
+
+def write_envelope(path, total, segs, inside, outside, pad=(0.15, 0.25), ramp=(0.08, 0.25), join=0.4, sr=ENV_SR):
+    """Gap oraliqlarida `inside`, qolgan joyda `outside` bo'lgan silliq balandlik egri chizig'i (mono 16-bit WAV).
+    pad — gapdan oldin/keyin zaxira, ramp — o'tish davomiyligi, join — shundan yaqin gaplar bitta deb olinadi."""
+    spans = []
+    for a, b in sorted(segs):
+        a, b = max(0.0, a - pad[0]), min(total, b + pad[1])
+        if b <= a:
+            continue
+        if spans and a - spans[-1][1] < join + ramp[0] + ramp[1]:
+            spans[-1][1] = max(spans[-1][1], b)
+        else:
+            spans.append([a, b])
+    n = int((total + 1.0) * sr)
+    if spans:
+        xp, fp = [], []
+        for a, b in spans:
+            xp += [a - ramp[0], a, b, b + ramp[1]]
+            fp += [outside, inside, inside, outside]
+        env = np.interp(np.arange(n, dtype=np.float64) / sr, xp, fp, left=outside, right=outside)
+    else:
+        env = np.full(n, outside, dtype=np.float64)
+    with wave.open(path, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(sr)
+        w.writeframes(np.round(np.clip(env, 0.0, 1.0) * 32767).astype(np.int16).tobytes())
+    return path
+
+
+async def plain_voice_mix(video_path, movie_wav, total, out, music, target=-14.0, src=None):
+    """Qo'shiq (doim bir xil, gap paytida PLAIN_DUCK_DB ga past) + faqat gap paytidagi personajlar ovozi."""
+    voice, segs, vrms = await plain_voice(movie_wav, total, src)
+    base = os.path.splitext(out)[0]
+    gate = write_envelope(base + "_gate.wav", total, segs, 1.0, 0.0, pad=(0.15, 0.25), ramp=(0.08, 0.25), join=0.4)
+    duck = write_envelope(base + "_duck.wav", total, segs, 10 ** (-PLAIN_DUCK_DB / 20.0), 1.0,
+                          pad=(0.15, 0.3), ramp=(0.35, 0.9), join=1.2)
+    try:
+        vg = max(-12.0, min(24.0, PLAIN_VOICE_RMS - vrms)) if segs else 0.0
+        mg = max(-40.0, min(20.0, PLAIN_MUSIC_RMS - float(music.get("rms", -20.0))))
+        fade_out = max(0.0, total - 0.35)
+        # kirishlar: [0] personajlar ovozi, [1] qo'shiq, [2] gap «darvozasi», [3] qo'shiq pasayishi
+        fc = (
+            f"[0:a]aformat=sample_fmts=fltp:channel_layouts=mono,highpass=f=90,lowpass=f=8000,volume={vg:.1f}dB[v0];"
+            "[2:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=mono[g];"
+            f"[v0][g]amultiply,pan=stereo|c0=c0|c1=c0,afade=t=in:st=0:d=0.04,afade=t=out:st={fade_out:.3f}:d=0.35[vo];"
+            f"[1:a]atrim=start={float(music.get('start', 0)):.2f},asetpts=PTS-STARTPTS,aresample=44100,"
+            f"aformat=sample_fmts=fltp:channel_layouts=stereo,volume={mg:.1f}dB,"
+            f"afade=t=in:st=0:d=1.5,afade=t=out:st={max(0.0, total - 2.5):.2f}:d=2.5,atrim=end={total:.3f}[mu0];"
+            "[3:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=mono,pan=stereo|c0=c0|c1=c0[k];"
+            "[mu0][k]amultiply[mu];"
+            f"[vo][mu]amix=inputs=2:duration=first:normalize=0,{LIMITER}[a]"
+        )
+        inputs = [([], voice), (["-stream_loop", "-1"], music["path"]), ([], gate), ([], duck)]
+        await _mix_encode(video_path, inputs, fc, total, out, target, -10.0, 14.0)
+        log.info("oddiy video ovozi: personajlar %+.1f dB, qo'shiq %+.1f dB (gapda −%.0f dB)", vg, mg, PLAIN_DUCK_DB)
+    finally:
+        for f in (gate, duck):
+            try:
+                os.remove(f)
+            except OSError:
+                pass
+
+
+async def plain_mux(video_path, movie_wav, total, out, music=None, size=None, target=-14.0, music_rel_db=None,
+                    src=None):
+    """Oddiy video. Qo'shiq bo'lsa — plain_voice_mix: qo'shiq doim bir xil, faqat personajlar gapirganda biroz
+    pasayadi; kinodan faqat personajlar ovozi qoladi (orqa fon eshitilmaydi). Qo'shiqsiz (yoki PLAIN_BG=1, yoki
+    ajratish ishlamasa) — eski usul: kino ovozi to'liq. Video nusxalanadi (qayta kodlanmaydi).
+    music: {"path", "start", "rms"}; src: (kino fayli, sahna boshi) — 5.1 kinoda markaz kanalini olish uchun."""
     total = float(total)
+    if music and not PLAIN_BG:
+        try:
+            await plain_voice_mix(video_path, movie_wav, total, out, music, target, src)
+            return {"width": size or SIZE, "height": size or SIZE, "duration": total}
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            log.warning("personajlar ovozini ajratib bo'lmadi — eski usulda aralashtiriladi: %r", e)
     rel = PLAIN_MUSIC_DB if music_rel_db is None else float(music_rel_db)
     mv = max(-12.0, min(24.0, -20.0 - wav_rms_db(movie_wav)))
     fade_out = max(0.0, total - 0.35)

@@ -50,7 +50,7 @@ Matn tagidagi yoki tayyor video tagidagi «🎵 Oddiy video» tugmasi:
 1. Gemini kinoning eng qiziq uzluksiz sahnasini tanlaydi: 45–120 soniya (uzunligini sahnaning o‘ziga qarab), oxirini oshkor qilmaydi, kino boshidagi logotiplar va oxiridagi qismdan olmaydi.
 2. Sahna atrofidagi ovozni eshitib, aniq boshi va oxirini topadi: gap o‘rtasida boshlanmaydi va tugamaydi. Kesish joyi kadr almashgan, jim nuqtaga yopishtiriladi.
 3. Video effektsiz: rang berilmaydi, vinyetka yo‘q, kino qanday bo‘lsa shunday (kvadrat qilib qirqiladi). Pastda «Kino kodi: 125» (yoki «Anime kodi»).
-4. Ovoz: kinoning o‘z ovozi baland, kutubxonadan mos qo‘shiq orqada past (eng qiziq joyidan boshlanadi). Kino ovozi baland joylarda qo‘shiq biroz pasayadi.
+4. Ovoz: kutubxonadan mos qo‘shiq (eng qiziq joyidan boshlanadi) doim bir xil balandlikda turadi, faqat personajlar gapirganda biroz (5 dB) pasayadi. Kinoning orqa fon ovozi (musiqasi, shovqin, portlashlar) eshitilmaydi: kinodan faqat personajlar ovozi olinadi — 5.1 kinoda markaziy kanal, stereoda markaz ajratiladi (`dialoguenhance`) — va u ham faqat gap paytida eshitiladi. Gap joylarini Silero VAD topadi (`vad.py`, `silero_vad.onnx`, MIT litsenziya). «🔇 Qo‘shiqsiz» videoda kino ovozi avvalgidek to‘liq qoladi.
 5. Instagram uchun alohida tavsif shu sahnaga qarab yoziladi.
 
 Tugmalar: «🎞 Boshqa sahna», «🎵 Boshqa qo‘shiq», «🔇 Qo‘shiqsiz», «🎶 O‘z musiqamni qo‘yish», «📐 9:16» (oddiy videoda tepasi va pasti qora, xiralashtirilgan fon yo‘q).
@@ -116,7 +116,11 @@ PDF sahifalari rasmga aylantiriladi (300 sahifagacha). Juda uzun sahifalar (webt
 | `X264_PARAMS` | x264 qo‘shimcha sozlamasi (standart `me=dia:subme=1:rc-lookahead=5` — tezroq va kam xotira), o‘chirish: `0` | yo‘q |
 | `ENC_THREADS` | x264 oqimlari (standart 1 — bepul serverda tezlikka ta’sir qilmaydi, xotirani tejaydi) | yo‘q |
 | `PLAIN_MIN_SEC`, `PLAIN_MAX_SEC` | Oddiy video uzunligi chegarasi (45 va 120 soniya) | yo‘q |
-| `PLAIN_MUSIC_DB` | Oddiy videoda qo‘shiq kino ovozidan necha dB past (standart −9) | yo‘q |
+| `PLAIN_MUSIC_RMS` | Oddiy videoda qo‘shiq balandligi, dBFS (standart −19; kattaroq — balandroq) | yo‘q |
+| `PLAIN_DUCK_DB` | Personajlar gapirganda qo‘shiq necha dB pasayadi (standart 5; 0 — umuman pasaymaydi) | yo‘q |
+| `PLAIN_VOICE_RMS` | Personajlar ovozi balandligi, dBFS (standart −15) | yo‘q |
+| `DIALOG_FILTER` | Stereo kinodan personajlar ovozini ajratuvchi ffmpeg filtri (standart `dialoguenhance=original=0:enhance=1:voice=8`; `0` — ajratmasdan) | yo‘q |
+| `PLAIN_BG` | `1` — eski usul: kinoning to‘liq ovozi qoladi, qo‘shiq orqada past (`PLAIN_MUSIC_DB`, standart −9) | yo‘q |
 | `MUSIC_SCAN_MAX` | Ro‘yxatni tiklashda chat tarixidagi nechta oxirgi xabar ko‘riladi (standart 20000) | yo‘q |
 
 ## Server

@@ -980,7 +980,8 @@ async def refine_bounds(job, cand):
 
 
 async def plain_job(job, new=False):
-    """Oddiy video: Gemini tanlagan eng qiziq sahna effektsiz kesiladi, kino ovozi baland, qo'shiq past."""
+    """Oddiy video: Gemini tanlagan eng qiziq sahna effektsiz kesiladi. Ovoz: qo'shiq doim bir xil balandlikda, faqat
+    personajlar gapirganda biroz pasayadi; kinodan faqat personajlar ovozi qoladi (video.plain_voice_mix)."""
     job.busy = "plain"
     job.mode = "plain"
     p = job.plain
@@ -1064,7 +1065,7 @@ async def finish_plain(job, layout, st=None, caption=True):
         await mark_busy(job, "oddiy video")
         if st is None:
             st = Status(job.chat_id, (await bot.send_message(job.chat_id, "🎞 Video tayyorlanmoqda…")).message_id)
-        await st.set("🎵 Qo‘shiq qo‘shilmoqda…", force=True)
+        await st.set("🎵 Qo‘shiq qo‘shilmoqda, personajlar ovozi ajratilmoqda…", force=True)
         mus = None
         if not (p.get("square") and os.path.exists(p["square"])):
             mus = await ensure_music(job, f"{p.get('nima') or ''} {job.summary or ''}".strip() or None)
@@ -1072,7 +1073,8 @@ async def finish_plain(job, layout, st=None, caption=True):
             t0 = time.time()
             if not (p.get("square") and os.path.exists(p["square"])):
                 sq = os.path.join(job.dir, "oddiy_1x1.mp4")
-                await video.plain_mux(p["concat"], p["bg"], p["total"], sq, music=mus, size=job.out_px)
+                src = (job.movie, p["scene"][0]) if getattr(job, "movie", None) and p.get("scene") else None
+                await video.plain_mux(p["concat"], p["bg"], p["total"], sq, music=mus, size=job.out_px, src=src)
                 p["square"], p["music_name"] = sq, music_label(mus)
                 p["music_miss"] = "" if mus else job.music_why
             out, w, h = p["square"], job.out_px, job.out_px
@@ -2412,6 +2414,12 @@ async def on_startup():
             async with HEAVY:
                 await video.render_shot(src, 0.0, 12, v, a, True, [], 2000, 360, grade=True)
                 await video.upscale_4k(v, os.path.join(d, "u.mp4"), 720, 720, 0.5)
+                # oddiy video ovozi: markazni ajratish (dialoguenhance), Silero VAD (alohida jarayon), amultiply
+                m = os.path.join(d, "m.wav")
+                await video.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=f=440:r=44100",
+                                 "-t", "3", m], timeout=60)
+                await video.plain_voice_mix(v, a, 0.5, os.path.join(d, "p.mp4"),
+                                            {"path": m, "start": 0.0, "rms": -20.0})
             log.info("ffmpeg sozlamalari tekshirildi ✅")
         except Exception as e:
             log.error("ffmpeg sozlamalarida xato: %r", e)

@@ -12,8 +12,9 @@ RUN mkdir -p /var/data/kino
 ENV WORK_DIR=/var/data/kino
 COPY requirements.txt .
 RUN pip install -r requirements.txt \
-    && (pip install cryptg || echo "cryptg o'rnatilmadi - katta fayllar biroz sekinroq yuklanadi")
+    && (pip install cryptg || echo "cryptg o'rnatilmadi - katta fayllar biroz sekinroq yuklanadi") \
+    && (pip install "onnxruntime>=1.17" || echo "onnxruntime o'rnatilmadi - gap joylari balandlik bo'yicha topiladi")
 
-COPY *.py ./
+COPY *.py silero_vad.onnx LICENSE-silero-vad.txt ./
 
 CMD ["python", "bot.py"]
