@@ -53,6 +53,8 @@ Matn tagidagi yoki tayyor video tagidagi «🎵 Oddiy video» tugmasi:
 4. Ovoz: kutubxonadan mos qo‘shiq (eng qiziq joyidan boshlanadi) doim bir xil balandlikda turadi, faqat personajlar gapirganda biroz (5 dB) pasayadi. Kinoning orqa fon ovozi (musiqasi, shovqin, portlashlar) eshitilmaydi: kinodan faqat personajlar ovozi olinadi — 5.1 kinoda markaziy kanal, stereoda markaz ajratiladi (`dialoguenhance`) — va u ham faqat gap paytida eshitiladi. Gap joylarini Silero VAD topadi (`vad.py`, `silero_vad.onnx`, MIT litsenziya). «🔇 Qo‘shiqsiz» videoda kino ovozi avvalgidek to‘liq qoladi.
 5. Instagram uchun alohida tavsif shu sahnaga qarab yoziladi.
 
+**Instagram tavsifi** (hikoya va oddiy videoda): birinchi qatorda «Kino kodi: 125» yoki «Anime kodi: 125» (kodni bot so‘raydi, `/kod 125` bilan o‘zgartiriladi), tagida kino haqida qisqa ma’lumot (nomisiz) va 5 ta heshteg. Kod faqat tavsifda: videoga yozilmaydi va aytilmaydi (`CODE_ENABLED=1` qo‘yilmasa).
+
 Tugmalar: «🎞 Boshqa sahna», «🎵 Boshqa qo‘shiq», «🔇 Qo‘shiqsiz», «🎶 O‘z musiqamni qo‘yish», «📐 9:16» (oddiy videoda tepasi va pasti qora, xiralashtirilgan fon yo‘q).
 
 **Tezroq yo‘l:** kino yuborilgach chiqadigan «⚡ Oddiy video yasash» tugmasini bossangiz, hikoya matni yozilmaydi va «Oddiy video» ni bosishingiz kutilmaydi: kino tahlil qilinishi bilan eng qiziq sahna tanlanib, video o‘zi yasaladi. Keyin hikoya-video kerak bo‘lsa — video tagidagi «✍️ Hikoya-video uchun matn yozish».
@@ -106,7 +108,9 @@ PDF sahifalari rasmga aylantiriladi (300 sahifagacha). Juda uzun sahifalar (webt
 | `WATERMARK` | Kod ustidagi qo‘shimcha yozuv, masalan `BehruzFilm` (standart: yo‘q; `-` — o‘chirilgan) | yo‘q |
 | `VIDEO_SIZE` | Eng katta o‘lcham (standart 1080) | yo‘q |
 | `VIDEO_LEN` | Standart uzunlik, soniya (120) | yo‘q |
-| `CODE_LABEL_KINO`, `CODE_LABEL_ANIME` | Pastdagi yozuv (standart «Kino kodi: {kod}», «Anime kodi: {kod}») | yo‘q |
+| `CODE_LABEL_KINO`, `CODE_LABEL_ANIME` | Kod qatori (standart «Kino kodi: {kod}», «Anime kodi: {kod}») | yo‘q |
+| `CAPTION_CODE` | `0` bo‘lsa, bot kod so‘ramaydi va tavsifga kod qo‘shmaydi (standart yoqilgan) | yo‘q |
+| `CODE_ENABLED` | `1` bo‘lsa, kod videoning pastiga ham yoziladi va ovozda aytiladi (standart yo‘q) | yo‘q |
 | `CTA_SPOKEN` | `1` bo‘lsa, hikoya oxiriga `CTA_TEXT` gapi qo‘shiladi (standart yo‘q) | yo‘q |
 | `GEMINI_MODEL` | Modellar ro‘yxati, vergul bilan (birinchisi ishlamasa keyingisi) | yo‘q |
 | `FINAL_PRESET` | x264 tezligi: `veryfast` (standart) yoki `superfast` | yo‘q |

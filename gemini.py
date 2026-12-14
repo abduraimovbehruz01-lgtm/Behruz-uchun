@@ -217,11 +217,12 @@ def script_prompt(name, duration, moments, variant=0, target_sec=120, summary=""
         "whose scenes best illustrate that sentence, 6–30 seconds long, taken from the moments above. "
         "Sentence 1 may use the most dramatic moment of the film.\n"
         "- \"nomi\": the movie title as Uzbek viewers know it (for internal use only).\n"
-        "- \"izoh\": an intriguing Instagram caption in Uzbek, 2–3 short sentences, 1–2 fitting emojis allowed, that "
-        "makes people want to watch. It must NOT contain the movie title, the year, actor names or anything that "
-        "reveals which movie it is; no hashtags here.\n"
-        "- \"heshteglar\": 10–14 popular hashtags for this video (genre and mood, in Uzbek and English, e.g. "
-        "#qorqinchli #horror #triller #drama). No hashtags with the movie title, actors or year.\n"
+        "- \"izoh\": an Instagram caption in Uzbek, 2–3 short sentences with a bit of information about the movie "
+        "(who the hero is, what situation or conflict), intriguing, 1–2 fitting emojis allowed. It must NOT contain "
+        "the movie title, the year, actor names or anything that reveals which movie it is; do not reveal the ending; "
+        "no hashtags here.\n"
+        "- \"heshteglar\": exactly 5 popular hashtags that fit this video (genre, mood, theme, in Uzbek and English, "
+        "e.g. #qorqinchli #horror #triller #drama). No hashtags with the movie title, actors or year.\n"
         "- \"turi\": \"anime\" if this is a Japanese anime (animation), otherwise \"kino\".\n"
         + GENRE_RULES
         + f"{extra}"
@@ -443,8 +444,18 @@ class Gemini:
             if b - a < min_len * 0.8:
                 continue
             res.append({"start": round(a, 2), "end": round(b, 2), "nima": str(it.get("nima") or "").strip(),
-                        "izoh": str(it.get("izoh") or "").strip()})
+                        "izoh": str(it.get("izoh") or "").strip(),
+                        "heshteglar": [str(x) for x in it.get("heshteglar") or []]})
         return res
+
+    async def detect_kind(self, session, title, filename=""):
+        """Nom va fayl nomiga qarab «anime» yoki «kino» (kod savoli va tavsif uchun)."""
+        prompt = (f"Title: «{title}». File name: «{filename}».\n"
+                  "Is this a Japanese anime (series or film)? Answer turi = \"anime\" if it is, otherwise \"kino\" "
+                  "(live action or non-Japanese cartoons). If unsure, answer \"kino\".")
+        data = await self.generate_json(session, [{"text": prompt}], KIND_SCHEMA, temperature=0.0, timeout=20,
+                                        budget=40, max_wait=0)
+        return data.get("turi")
 
     async def detect_genre(self, session, title, text):
         """Hikoya janri va qo'shiq kayfiyatini aniqlaydi. Qaytaradi (janrlar ro'yxati, kayfiyat)."""
@@ -465,6 +476,12 @@ class Gemini:
                                         timeout=300, prefer_strong=True)
 
 
+KIND_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {"turi": {"type": "STRING", "enum": ["kino", "anime"]}},
+    "required": ["turi"],
+}
+
 SCENES_SCHEMA = {
     "type": "OBJECT",
     "properties": {
@@ -477,8 +494,9 @@ SCENES_SCHEMA = {
                     "tugash": {"type": "STRING"},
                     "nima": {"type": "STRING"},
                     "izoh": {"type": "STRING"},
+                    "heshteglar": {"type": "ARRAY", "items": {"type": "STRING"}},
                 },
-                "required": ["boshlanish", "tugash", "nima", "izoh"],
+                "required": ["boshlanish", "tugash", "nima", "izoh", "heshteglar"],
             },
         }
     },
@@ -518,9 +536,12 @@ def scenes_prompt(name, duration, moments, summary="", characters=None, min_len=
         + (" or these already used parts:" + used if used else "")
         + ".\n"
         "For each scene give \"boshlanish\" and \"tugash\" (H:MM:SS, movie time), \"nima\" — 1 sentence in Uzbek "
-        "(Latin script): what happens in it, and \"izoh\" — an intriguing Instagram caption in Uzbek for this clip, "
-        "1–2 short sentences, 1–2 fitting emojis allowed. The caption must NOT contain the movie title, the year, actor "
-        "names or anything that reveals which movie it is; no hashtags."
+        "(Latin script): what happens in it. \"izoh\" — the Instagram caption in Uzbek for this clip: 2–3 short "
+        "sentences with a bit of information about the movie (who the hero is, what situation or conflict), "
+        "intriguing, 1–2 fitting emojis allowed. The caption must NOT contain the movie title, the year, actor names "
+        "or anything that reveals which movie it is; do not reveal the ending; no hashtags in it. \"heshteglar\" — "
+        "exactly 5 popular hashtags that fit this clip (genre, mood, what happens), in Uzbek and English; no movie "
+        "title, actors or year."
     )
 
 
