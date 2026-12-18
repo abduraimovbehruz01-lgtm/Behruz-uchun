@@ -5,6 +5,7 @@ import hashlib
 import html
 import logging
 import os
+import random
 import re
 import shutil
 import time
@@ -26,6 +27,7 @@ from aiogram.webhook.aiohttp_server import SimpleRequestHandler, setup_applicati
 
 import eleven
 import gemini
+import kodyozuv
 import mangabot
 import music
 import video
@@ -48,10 +50,15 @@ CTA_TEXT = os.environ.get("CTA_TEXT", "Kinoni ko‘rmoqchi bo‘lsangiz, profili
 CTA_LINE1 = os.environ.get("CTA_LINE1", "@behruzfilmbot").strip()
 # Kino/anime kodi videoda (pastdagi yozuv) va ovozda. Standart: O'CHIQ. Yoqish: Render'da CODE_ENABLED=1.
 CODE_ENABLED = os.environ.get("CODE_ENABLED", "0") == "1"
+# Kod faqat videoga yoziladi (ovozda aytilmaydi): har kinoda 6 ta uslubdan boshqasi (shrift, rang, bezak),
+# uslublar aralash tartibda almashadi (kodyozuv.py). Standart: YOQIQ. O'chirish: CODE_ON_VIDEO=0
+CODE_ON_VIDEO = os.environ.get("CODE_ON_VIDEO", "1") != "0"
 # Kod faqat Instagram tavsifida: bot «Kino kodini yozing» yoki «Anime kodini yozing» deb so'raydi va tavsif boshiga
-# «Kino kodi: 125» qo'yadi. Videoga yozilmaydi, ovozda aytilmaydi. O'chirish: CAPTION_CODE=0
+# «Kino kodi: 125» qo'yadi. O'chirish: CAPTION_CODE=0
 CAPTION_CODE = os.environ.get("CAPTION_CODE", "1") != "0"
-ASK_CODE = CODE_ENABLED or CAPTION_CODE
+ASK_CODE = CODE_ENABLED or CAPTION_CODE or CODE_ON_VIDEO
+CODE_VIDEO = CODE_ENABLED or CODE_ON_VIDEO   # kod videoga yoziladimi
+CODE_WAIT_SEC = int(os.environ.get("CODE_WAIT_SEC", "1800"))   # video yig'ishdan oldin kodni shuncha kutadi
 TAG_COUNT = 5   # tavsifdagi heshteglar soni
 FILLER_TAGS = "#reels #uzbekistan #uzbek"   # Gemini va janr 5 taga yetmasa
 SPOKEN_CTA = CODE_ENABLED and os.environ.get("CTA_SPOKEN", "0") == "1"  # hikoya oxirida «...botga kodni yuboring» gapi
@@ -173,6 +180,8 @@ class Job:
     kind_task: asyncio.Task | None = None              # Gemini'dan kino/anime so'rovi (bir marta)
     code_asked: str | None = None                      # kod savolida ko'rsatilgan tur
     code_skipped: bool = False                         # «Kodsiz tavsif» bosilgan — shu kinoga qayta so'ramaymiz
+    code_style: int | None = None                      # shu kino videolaridagi kod yozuvi uslubi (kodyozuv.py)
+    code_wait: bool = False                            # video yig'ish kodni kutyapti («Kodsiz davom etish» tugmasi)
     caption_wait: tuple | None = None                  # video tayyor, tavsif kodni kutyapti: (matn, heshteglar)
     last_caption: tuple | None = None                  # oxirgi tavsif — /kod bilan qayta yuborish uchun
     plain: dict = field(default_factory=dict)          # oddiy video: sahnalar, kesilgan video, ovoz, tayyor fayl
@@ -422,9 +431,59 @@ def insta_caption(job, text=None, tags=None):
 
 def code_label(job):
     """Videoning pastidagi yozuv: «Kino kodi: 125» yoki «Anime kodi: 125» (kod o'chiq yoki yo'q bo'lsa — bo'sh)."""
-    if not (CODE_ENABLED and job.code):
+    if not (CODE_VIDEO and job.code):
         return ""
     return CODE_LABEL.get(job.kind, CODE_LABEL["kino"]).format(kod=job.code)
+
+
+def code_parts(job):
+    """Uslubli yozuv uchun ikki bo'lak: («Kino kodi», «125»). Yozuv CODE_LABEL dagi «{kod}» dan oldingi qism."""
+    tpl = CODE_LABEL.get(job.kind, CODE_LABEL["kino"])
+    label = tpl.split("{kod}")[0].strip().rstrip(":—–-").strip()
+    return (label or ("Anime kodi" if job.kind == "anime" else "Kino kodi")), str(job.code)
+
+
+async def pick_code_style(job):
+    """Shu kino videolaridagi kod uslubi. Kinoning birinchi videosida navbatdagi uslub olinadi (6 tasi aralash
+    tartibda, tartib chatdagi qadalgan ro'yxatda saqlanadi — server qayta ishga tushsa ham davom etadi). Shu kinoning
+    boshqa variantlarida (9:16, yangi ovoz, boshqa sahna, boshqa qo'shiq) o'sha uslub qoladi."""
+    if isinstance(job.code_style, int) and 0 <= job.code_style < kodyozuv.COUNT:
+        return job.code_style
+    try:
+        lib = await music.load(bot, job.chat_id, WORK_DIR)
+        style, state = kodyozuv.next_style(lib.get("kod_uslub"))
+        if not lib.get("_tmp"):
+            lib["kod_uslub"] = state
+            music.save_soon(bot, job.chat_id)
+    except Exception as e:
+        log.warning("kod uslubi tanlanmadi: %r — tasodifiy uslub", e)
+        style = random.randrange(kodyozuv.COUNT)
+    job.code_style = style
+    log.info("kod yozuvi uslubi: %d (%s)", style + 1, kodyozuv.STYLES[style]["name"])
+    asyncio.create_task(remember_job(job))
+    return style
+
+
+async def code_overlay(job, st=None):
+    """Video yig'ishdan oldin: kod videoga yozilsa — kod hali yozilmagan bo'lsa so'raydi va kutadi
+    («Kodsiz davom etish» tugmasi bor), uslubni tanlaydi. Qaytaradi: text_overlays uchun kalitlar."""
+    if not CODE_VIDEO:
+        return {}
+    if not job.code and not job.code_skipped:
+        job.code_wait = True
+        try:
+            if job.asking != "name":   # nom hali so'ralayotgan bo'lsa — kod savoli undan keyin o'zi keladi
+                await ask_code(job)
+            if st:
+                await st.set("🔢 Kodni kutyapman — u videoga yoziladi. Kodsiz kerak bo‘lsa, "
+                             "«➡️ Kodsiz davom etish» ni bosing.", force=True)
+            await wait_for(lambda: job.code or job.code_skipped, CODE_WAIT_SEC)
+        finally:
+            job.code_wait = False
+    if not job.code:
+        return {"code": ""}
+    style = await pick_code_style(job) if CODE_ON_VIDEO else None
+    return {"code": code_label(job), "code_style": style, "code_parts": code_parts(job)}
 
 
 def kind_button(job):
@@ -455,10 +514,12 @@ def code_question(job):
     job.code_asked = job.kind
     word, other = ("Anime", "kino") if job.kind == "anime" else ("Kino", "anime")
     text = (f"🔢 <b>{word} kodini</b> yozing — Instagram tavsifining boshiga qo‘yaman"
-            + (" va videoga yozaman." if CODE_ENABLED else " (videoga yozilmaydi).")
+            + (" va videoga yozaman." if CODE_VIDEO else " (videoga yozilmaydi).")
             + "\nMasalan: <i>125</i>")
     rows = [[(f"🏷 Bu {word.lower()} emas, {other}", "codekind")]]
-    if job.caption_wait:
+    if job.code_wait:
+        rows.append([("➡️ Kodsiz davom etish", "nocode")])
+    elif job.caption_wait:
         rows.append([("📝 Kodsiz tavsif", "nocode")])
     return text, kb(*rows)
 
@@ -515,6 +576,8 @@ async def remember_job(job):
         meta = {"msg_id": job.msg_id, "file_id": job.file_id, "size": job.size, "file_name": job.file_name,
                 "name": job.name, "code": job.code, "t": int(time.time()),
                 "kind": job.kind, "kind_manual": job.kind_manual}
+        if job.code_style is not None:   # davom ettirilganda ham shu kinoning yozuv uslubi o'zgarmasin
+            meta["code_style"] = job.code_style
         if job.want:
             meta["want"] = job.want
         if job.plain.get("cands"):  # oddiy video sahnalari (matnsiz ham) — qayta ishga tushsa o'sha sahna qoladi
@@ -549,6 +612,8 @@ async def resume_job(uid, chat_id):
               size=int(meta.get("size") or 0), file_name=meta.get("file_name") or "kino.mp4",
               name=meta.get("name"), code=meta.get("code"))
     job.kind, job.kind_manual = meta.get("kind") or "kino", bool(meta.get("kind_manual"))
+    if isinstance(meta.get("code_style"), int):
+        job.code_style = meta["code_style"]
     job.genres, job.mood = list(meta.get("genres") or []), meta.get("mood") or ""
     job.want = meta.get("want") or ""
     pl = meta.get("plain") or {}
@@ -751,7 +816,7 @@ async def send_script(job):
             "Matnni o‘zgartirmoqchi bo‘lsangiz, o‘zgartirilgan matnni yozib yuboring.</i>")
     text += "\n\n🎵 <i>Ovozsiz video kerak bo‘lsa — «Oddiy video»: kinoning eng qiziq sahnasi + qo‘shiq.</i>"
     rows = [[("🎵 Oddiy video (ovozsiz)", "plain")], [("🔄 Boshqa matn", "regen")]]
-    if CODE_ENABLED and job.code:
+    if CODE_VIDEO and job.code:
         rows.append([kind_button(job)])
     if ELEVEN_KEY:
         rows.insert(0, [("🤖 ElevenLabs ovozida o‘qit", "tts")])
@@ -820,6 +885,7 @@ async def render(job):
         cta = None
         last = len(job.script) - 1
         vfiles, afiles, used = [], [], []
+        kod = await code_overlay(job, st)   # kod videoga yoziladi: uslubi shu kino uchun tanlanadi
         await st.set("⏳ Navbat kutilmoqda…", force=True)
         async with HEAVY:
             t0 = time.time()
@@ -830,7 +896,7 @@ async def render(job):
                 used.append((t, t + d))
                 is_cta = has_cta and sh["sentence"] == last
                 ov = video.text_overlays(job.dir, WATERMARK, cta if is_cta else None, fade=is_cta and first_cta,
-                                         size=job.out_px, code=code_label(job))
+                                         size=job.out_px, **kod)
                 first_cta = first_cta and not is_cta
                 vo, ao = os.path.join(job.dir, f"shot_{i:03d}.mp4"), os.path.join(job.dir, f"shot_{i:03d}.wav")
                 await video.render_shot(job.movie, t, sh["frames"], vo, ao, job.has_audio, ov, maxrate, job.out_px)
@@ -1081,7 +1147,9 @@ async def plain_job(job, new=False):
         total_frames = int((end - start) * fps)
         total = total_frames / fps
         maxrate = video.video_maxrate(total, video_mb())
-        ov = video.text_overlays(job.dir, WATERMARK, size=job.out_px, code=code_label(job))
+        await ensure_kind(job)   # videodagi va tavsifdagi «Anime kodi» yoki «Kino kodi»
+        kod = await code_overlay(job, st)
+        ov = video.text_overlays(job.dir, WATERMARK, size=job.out_px, **kod)
         cv, cb = os.path.join(job.dir, "plain.mp4"), os.path.join(job.dir, "plain_bg.wav")
         await st.set(f"⏳ Navbat kutilmoqda… (sahna {fmt_sec(total)})", force=True)
         async with HEAVY:
@@ -1723,12 +1791,19 @@ async def cmd_code(m: Message, command: CommandObject):
         return await m.answer("Masalan: <code>/kod 125</code>")
     job.code, job.asking = code, (None if job.asking == "code" else job.asking)
     asyncio.create_task(remember_job(job))
-    if not CODE_ENABLED:   # kod faqat tavsifda
+    if not CODE_ENABLED:   # kod ovozda aytilmaydi (videoga yozilishi mumkin — CODE_ON_VIDEO)
+        note = ("🎞 Tayyor videodagi yozuv o‘zgarmaydi — shu kinoning keyingi videolariga yangi kod yoziladi."
+                if CODE_ON_VIDEO and job.done_at and not job.code_wait else "")
         waiting = job.caption_wait or job.last_caption
         if waiting:
-            return await send_caption(job, *waiting)
+            await send_caption(job, *waiting)
+            return await m.answer(note) if note else None
         line = CODE_LABEL[job.kind].format(kod=code)
-        return await m.answer(f"✅ {esc(line)} — video tayyor bo‘lganda tavsifga qo‘yaman.")
+        if CODE_ON_VIDEO:
+            tail = "videoga yozaman, yig‘ish davom etyapti." if job.code_wait else "videoga yozaman va tavsifga qo‘yaman."
+        else:
+            tail = "video tayyor bo‘lganda tavsifga qo‘yaman."
+        return await m.answer(f"✅ {esc(line)} — {tail}" + (f"\n{note}" if note else ""))
     if job.script and spoken_end_text(job):
         if job.script[-1].get("cta"):
             job.script[-1]["matn"] = spoken_end_text(job)
@@ -2107,7 +2182,11 @@ async def on_text(m: Message):
         if job.caption_wait:
             return await send_caption(job, *job.caption_wait)
         line = CODE_LABEL[job.kind].format(kod=job.code)
-        return await m.answer(f"✅ {esc(line)} — video tayyor bo‘lganda tavsifga qo‘yaman.")
+        if CODE_VIDEO:
+            tail = "videoga yozaman, yig‘ish davom etyapti." if job.code_wait else "videoga yozaman va tavsifga qo‘yaman."
+        else:
+            tail = "video tayyor bo‘lganda tavsifga qo‘yaman."
+        return await m.answer(f"✅ {esc(line)} — {tail}")
     if job.script and not job.busy:
         sentences = split_sentences(text)
         if len(sentences) < 2:
@@ -2244,6 +2323,8 @@ async def on_code_button(c: CallbackQuery):
         if job.asking == "code":
             job.asking = None
         job.code_skipped = True
+        if job.code_wait:
+            await bot.send_message(job.chat_id, "➡️ Kodsiz davom etyapman — videoga kod yozilmaydi.")
         if job.caption_wait:
             await send_caption(job, *job.caption_wait)
         return

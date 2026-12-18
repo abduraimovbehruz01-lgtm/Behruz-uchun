@@ -11,6 +11,8 @@ import wave
 
 import numpy as np
 
+import kodyozuv
+
 log = logging.getLogger("video")
 
 FPS = 24
@@ -578,14 +580,25 @@ def _dt(textfile, size, x, y, extra=""):
             + (":" + extra if extra else ""))
 
 
-def text_overlays(workdir, watermark="", cta=None, fade=False, size=None, cta_from=None, code=""):
+def text_overlays(workdir, watermark="", cta=None, fade=False, size=None, cta_from=None, code="", code_style=None,
+                  code_parts=None):
     """Kadrga yoziladigan yozuvlar: eng pastda «Kino kodi: 123» (butun video davomida), uning tepasida watermark.
+    code_style (0–5) va code_parts («Kino kodi», «123») berilsa — kod tanlangan uslubda chiroyli yoziladi
+    (kodyozuv.py: o'z shrifti, rangi, bezagi); chizib bo'lmasa — avvalgidek oddiy oq yozuv.
     cta — (eski) oxirgi gapdagi «@bot / KOD» yozuvi; cta_from — uzun bo'lakda u shu soniyadan chiqadi."""
     size = size or SIZE
     k = size / 720
     res = []
     sh = max(1, int(round(k)))
     lift = 0
+    if code and code_style is not None and code_parts:
+        try:
+            png, band_h, block_top = kodyozuv.make(workdir, code_parts[0], code_parts[1], code_style, size)
+            res.append(kodyozuv.ffmpeg_overlay(png, size, band_h))   # birinchi: qolgan yozuvlar uning ustida
+            lift = max(0, block_top - int(18 * k))
+            code = ""
+        except Exception as e:
+            log.warning("kod yozuvini chizib bo'lmadi (%r) — oddiy yozuv qo'yiladi", e)
     if code:
         cf = _write(os.path.join(workdir, "code.txt"), code)
         fs, pad = int(30 * k), int(10 * k)

@@ -16,5 +16,7 @@ RUN pip install -r requirements.txt \
     && (pip install "onnxruntime>=1.17" || echo "onnxruntime o'rnatilmadi - gap joylari balandlik bo'yicha topiladi")
 
 COPY *.py silero_vad.onnx LICENSE-silero-vad.txt ./
+# Kino/anime kodi yozuvi uchun shriftlar (SIL Open Font License, litsenziyalari shu papkada)
+COPY fonts ./fonts
 
 CMD ["python", "bot.py"]

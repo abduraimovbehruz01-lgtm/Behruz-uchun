@@ -7,10 +7,10 @@ Telegram bot: kinoni yuborasiz → bot 1 daqiqalik o‘zbekcha hikoya matnini yo
 1. Kinoni botga fayl qilib yuborasiz yoki kanaldan forward qilasiz (2 GB gacha).
 2. Bot kino nomini va kodini so‘raydi. Fayl izohiga `Nomi, 125` deb yozsangiz, so‘ramaydi.
 3. Gemini kinoning ovozini «eshitib», qahramonlarni, qisqacha mazmunni va muhim lahzalarni vaqti bilan topadi, so‘ng kinoni ko‘rmagan odam ham tushunadigan hikoya matnini yozadi (standart 2 daqiqa, `/uzunlik` bilan 1–3 daqiqa).
-4. Hikoya eng qiziq joyida to‘xtaydi. Oxirida bot yoki kod aytilmaydi: kod butun video davomida pastda yoziladi.
+4. Hikoya eng qiziq joyida to‘xtaydi. Oxirida bot yoki kod aytilmaydi: kod butun video davomida pastda yoziladi (har kinoda boshqa uslubda — pastda «Videodagi kod yozuvi»).
 5. Siz matnni o‘qib, ovozli xabar yuborasiz. Har gapdan keyin bir lahza to‘xtasangiz, sahnalar aniqroq mos tushadi.
 6. Bot har gapga mos sahnalarni oladi: har biri ~2 soniya, boshida tezroq almashadi, sahna almashgan joydan boshlanadi.
-7. Video namunadek bo‘ladi: kvadrat 1080×1080 (720p kinodan 720×720), yengil kino rangi va vinyetka. Eng pastda «Kino kodi: 125» (anime bo‘lsa «Anime kodi: 125»). Kino yoki animeligini Gemini o‘zi aniqlaydi, matn tagidagi «🏷 … 🔁» tugmasi bilan almashtirsa bo‘ladi.
+7. Video namunadek bo‘ladi: kvadrat 1080×1080 (720p kinodan 720×720), yengil kino rangi va vinyetka. Eng pastda «Kino kodi: 125» (anime bo‘lsa «Anime kodi: 125») — har kinoda boshqa shrift va rangda. Kino yoki animeligini Gemini o‘zi aniqlaydi, matn tagidagi «🏷 … 🔁» tugmasi bilan almashtirsa bo‘ladi.
 8. Ovoz aralashtiriladi: sizning ovozingiz baland, kinoning ovozi orqada past eshitiladi, siz gapirganda yanada pasayadi. Balandlik Instagram me’yoriga (−14 LUFS) keltiriladi.
 9. Tayyor videoni yuboradi. «📐 9:16» tugmasi Reels uchun vertikal variantini yasaydi.
 
@@ -25,6 +25,28 @@ Buyruqlar: `/start`, `/bekor`, `/musiqa`, `/janr`, `/uzunlik`, `/manga`.
 - Tezlik (2026-12): kodlashda harakat qidiruvi soddalashtirildi (`me=dia:subme=1`), rang filtrlari bitta jadvalga birlashtirildi, `fps` filtr boshiga o‘tkazildi, x264 bitta oqimda (xotira ~40 MB kam). Sinovda sahna kodlash ~30% tezlashdi (sifati o‘zgarmadi), yakuniy ovoz aralashtirish ~28% tezlashdi (AAC endi bir marta kodlanadi).
 - Musiqa almashganda 9:16 variant qayta kodlanmaydi: eski 9:16 videoning tasviri olinib, faqat ovozi almashtiriladi (daqiqalar o‘rniga soniyalar).
 - Video kinoning o‘zidan sifatliroq bo‘lmaydi: 1080p kinodan 1080×1080, 720p kinodan 720×720 chiqadi.
+
+## Videodagi kod yozuvi
+
+Kino (yoki anime) kodi videoning pastiga butun video davomida yoziladi: «KINO KODI» kichik harflarda, raqam katta. Yozuv bachkana bo‘lmasligi uchun kino afishalaridagidek 6 ta uslub bor — har birining shrifti, rangi va bezagi boshqa:
+
+1. **Klassik** — oq, tor shrift (Bebas Neue), yozuvning ikki yonida ingichka chiziq.
+2. **Oltin** — nafis serif (DM Serif Display): kursiv yozuv, oltin rang raqam, tagida uchlari so‘nadigan chiziq.
+3. **Lenta** — to‘q shaffof «tabletka» ichida oq yozuv va sarg‘ish raqam (Poppins).
+4. **Muz** — keng texno shrift (Michroma), sovuq havorang, raqam tagida qavsli chiziq.
+5. **Kinoteatr** — to‘q quti, chapda qizil chiziq, tor shrift (Barlow Condensed).
+6. **Ramka** — klassik bosh harflar (Cinzel) ingichka ramka ichida.
+
+Qanday almashadi:
+
+- Har yangi kinoda navbatdagi uslub olinadi. 6 tasi bittadan ishlatilmaguncha hech biri qaytmaydi.
+- 6 tasi tugagach yangi aralash tartib boshlanadi: u oldingisidan boshqacha, oldingi oxirgi uslub bilan boshlanmaydi (ketma-ket ikki video bir xil chiqmaydi) va «A dan keyin B» juftliklari takrorlanmaydi.
+- Navbat chatdagi qadalgan «musiqalar.json» da (`kod_uslub`) saqlanadi — server qayta ishga tushsa ham davom etadi.
+- Bitta kinoning hamma variantlarida (1:1, 9:16, oddiy video, boshqa sahna, yangi ovoz, boshqa qo‘shiq) o‘sha uslub qoladi.
+- Yorug‘ sahnada ham o‘qilishi uchun yozuv atrofida yumshoq soya bor; quti/ramkasiz uslublarda kadr pasti sezilmas darajada qorayadi.
+- Kod hali yozilmagan bo‘lsa, bot video yig‘ishdan oldin so‘raydi va kutadi («➡️ Kodsiz davom etish» tugmasi bilan kodsiz ham yasash mumkin).
+
+Yozuv Pillow bilan shaffof PNG qilib chiziladi (`kodyozuv.py`) va ffmpeg `overlay` bilan qo‘yiladi — kodlash tezligiga deyarli ta’sir qilmaydi. Shriftlar `fonts/` papkasida, SIL Open Font License (litsenziyalari shu papkada).
 
 ## Qo‘shiq tanlash (janrga mos, takrorlanmaydi)
 
@@ -49,11 +71,11 @@ Matn tagidagi yoki tayyor video tagidagi «🎵 Oddiy video» tugmasi:
 
 1. Gemini kinoning eng qiziq uzluksiz sahnasini tanlaydi: 45–120 soniya (uzunligini sahnaning o‘ziga qarab), oxirini oshkor qilmaydi, kino boshidagi logotiplar va oxiridagi qismdan olmaydi.
 2. Sahna atrofidagi ovozni eshitib, aniq boshi va oxirini topadi: gap o‘rtasida boshlanmaydi va tugamaydi. Kesish joyi kadr almashgan, jim nuqtaga yopishtiriladi.
-3. Video effektsiz: rang berilmaydi, vinyetka yo‘q, kino qanday bo‘lsa shunday (kvadrat qilib qirqiladi). Pastda «Kino kodi: 125» (yoki «Anime kodi»).
+3. Video effektsiz: rang berilmaydi, vinyetka yo‘q, kino qanday bo‘lsa shunday (kvadrat qilib qirqiladi). Pastda «Kino kodi: 125» (yoki «Anime kodi») — uslubli yozuv.
 4. Ovoz: kutubxonadan mos qo‘shiq (eng qiziq joyidan boshlanadi) doim bir xil balandlikda turadi, faqat personajlar gapirganda biroz (5 dB) pasayadi. Kinoning orqa fon ovozi (musiqasi, shovqin, portlashlar) eshitilmaydi: kinodan faqat personajlar ovozi olinadi — 5.1 kinoda markaziy kanal, stereoda markaz ajratiladi (`dialoguenhance`) — va u ham faqat gap paytida eshitiladi. Gap joylarini Silero VAD topadi (`vad.py`, `silero_vad.onnx`, MIT litsenziya). «🔇 Qo‘shiqsiz» videoda kino ovozi avvalgidek to‘liq qoladi.
 5. Instagram uchun alohida tavsif shu sahnaga qarab yoziladi.
 
-**Instagram tavsifi** (hikoya va oddiy videoda): birinchi qatorda «Kino kodi: 125» yoki «Anime kodi: 125» (kodni bot so‘raydi, `/kod 125` bilan o‘zgartiriladi), tagida kino haqida qisqa ma’lumot (nomisiz) va 5 ta heshteg. Kod faqat tavsifda: videoga yozilmaydi va aytilmaydi (`CODE_ENABLED=1` qo‘yilmasa).
+**Instagram tavsifi** (hikoya va oddiy videoda): birinchi qatorda «Kino kodi: 125» yoki «Anime kodi: 125» (kodni bot so‘raydi, `/kod 125` bilan o‘zgartiriladi), tagida kino haqida qisqa ma’lumot (nomisiz) va 5 ta heshteg. Kod videoga ham yoziladi, lekin ovozda aytilmaydi (`CODE_ON_VIDEO=0` — faqat tavsifda).
 
 Tugmalar: «🎞 Boshqa sahna», «🎵 Boshqa qo‘shiq», «🔇 Qo‘shiqsiz», «🎶 O‘z musiqamni qo‘yish», «📐 9:16» (oddiy videoda tepasi va pasti qora, xiralashtirilgan fon yo‘q).
 
@@ -110,7 +132,9 @@ PDF sahifalari rasmga aylantiriladi (300 sahifagacha). Juda uzun sahifalar (webt
 | `VIDEO_LEN` | Standart uzunlik, soniya (120) | yo‘q |
 | `CODE_LABEL_KINO`, `CODE_LABEL_ANIME` | Kod qatori (standart «Kino kodi: {kod}», «Anime kodi: {kod}») | yo‘q |
 | `CAPTION_CODE` | `0` bo‘lsa, bot kod so‘ramaydi va tavsifga kod qo‘shmaydi (standart yoqilgan) | yo‘q |
-| `CODE_ENABLED` | `1` bo‘lsa, kod videoning pastiga ham yoziladi va ovozda aytiladi (standart yo‘q) | yo‘q |
+| `CODE_ON_VIDEO` | `0` bo‘lsa, kod videoga yozilmaydi — faqat tavsifda (standart: yoziladi, uslubi har kinoda boshqa) | yo‘q |
+| `CODE_WAIT_SEC` | Kod yozilmagan bo‘lsa, video yig‘ishdan oldin kodni necha soniya kutadi (standart 1800) | yo‘q |
+| `CODE_ENABLED` | `1` bo‘lsa, eski usul: kod oddiy oq yozuv bilan yoziladi va ovozda ham aytiladi (standart yo‘q) | yo‘q |
 | `CTA_SPOKEN` | `1` bo‘lsa, hikoya oxiriga `CTA_TEXT` gapi qo‘shiladi (standart yo‘q) | yo‘q |
 | `GEMINI_MODEL` | Modellar ro‘yxati, vergul bilan (birinchisi ishlamasa keyingisi) | yo‘q |
 | `FINAL_PRESET` | x264 tezligi: `veryfast` (standart) yoki `superfast` | yo‘q |
