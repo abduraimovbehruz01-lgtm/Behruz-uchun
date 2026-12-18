@@ -30,6 +30,8 @@ import gemini
 import kodyozuv
 import mangabot
 import music
+import ovoz
+import ovozbot
 import video
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -820,6 +822,8 @@ async def send_script(job):
         rows.append([kind_button(job)])
     if ELEVEN_KEY:
         rows.insert(0, [("🤖 ElevenLabs ovozida o‘qit", "tts")])
+    if GEMINI_API_KEY:
+        rows.insert(0, [("🗣 Gemini ovozida o‘qit", "gtts")])
     await bot.send_message(job.chat_id, text, reply_markup=kb(*rows))
 
 
@@ -1583,6 +1587,33 @@ async def tts_job(job):
         await st.set(f"❌ Ovoz yaratilmadi: {short_err(e)}", force=True)
 
 
+async def gemini_tts_job(job):
+    """Gemini (TTS) bilan hikoya matnini o'qitib, videoni yig'ishni boshlaydi. Sozlamalar — /ovozla dagi ovoz,
+    ohang («Oddiy» bo'lsa — «Hikoyachi») va tezlik."""
+    st = Status(job.chat_id, (await bot.send_message(job.chat_id, "🗣 Gemini matnni o‘qiyapti…")).message_id)
+    try:
+        sentences = [s["matn"] for s in job.script]
+        path = os.path.join(job.dir, f"gemini_{int(time.time())}.mp3")
+        info = await ovozbot.narrate(job.chat_id, "\n\n".join(sentences), path, notify=st.soon, story=True)
+        log.info("gemini ovoz: %s, %.0fs, %s", info["label"], info["dur"], info["model"])
+        await st.set(f"✅ Ovoz tayyor: {esc(info['label'])}, {fmt_sec(info['dur'])}", force=True)
+        async with job.lock:
+            job.voice, job.voice_parts, job.voice_anchors = path, [], None
+            job.render_parts, job.expect_parts = None, 0
+            job.square = None
+            job.busy = "render"
+            job.task = asyncio.create_task(render(job))
+    except ovoz.TTSError as e:
+        job.busy = None
+        log.warning("gemini ovoz xato: %s %s", e.status, e)
+        await st.set(f"❌ Gemini ovoz: {esc(ovoz.friendly(e))}\n\n🎙 O‘zingiz o‘qib ovozli xabar yuborsangiz ham "
+                     "bo‘ladi.", force=True)
+    except Exception as e:
+        job.busy = None
+        log.exception("gemini ovoz xato")
+        await st.set(f"❌ Ovoz yaratilmadi: {short_err(e)}", force=True)
+
+
 # ---------------- O'z musiqangizni videoga qo'yish ----------------
 
 TIME_RE = re.compile(r"(?<![\d:])(\d{1,2}):([0-5]\d)(?![\d:])")
@@ -1724,10 +1755,15 @@ async def ask_audio(job, a, m, voice_ok):
 
 # ---------------- Xabarlar ----------------
 
+# Matnni ovozga aylantirish (/ovozla, Gemini TTS): handlerlari hammasidan OLDIN, faqat ovoz rejimi yoqiq bo'lsa ishlaydi
+ovozbot.setup(bot=bot, dp=dp, allowed=allowed, short_err=short_err, work_dir=WORK_DIR, music=music,
+              http=lambda: HTTP, key=GEMINI_API_KEY)
+
 # Manga-video (/manga): handlerlari kino oqimidan OLDIN ro'yxatdan o'tadi, lekin faqat /manga seansi ochiq bo'lsagina ishlaydi
 mangabot.setup(bot=bot, dp=dp, allowed=allowed, short_err=short_err, work_dir=WORK_DIR, music_dir=MUSIC_DIR,
                music=music, gem=gem, http=lambda: HTTP, heavy=HEAVY, big=BIG,
-               eleven=eleven, gemini=gemini, eleven_key=ELEVEN_KEY, retag=start_retag)
+               eleven=eleven, gemini=gemini, eleven_key=ELEVEN_KEY, retag=start_retag,
+               ovoz=ovozbot if GEMINI_API_KEY else None, ovoz_err=ovoz.TTSError, ovoz_friendly=ovoz.friendly)
 
 WELCOME = (
     "Salom! 🎬 Men kinodan 1 daqiqalik qisqa hikoya-video yasayman.\n\n"
@@ -1742,10 +1778,14 @@ WELCOME = (
     "videoni o‘sha musiqa bilan qayta yig‘aman.\n"
     "🎵 Qo‘shiq (mp3) yuborsangiz, saqlab qo‘yaman va har videoga kino janriga mosini o‘zim tanlayman — "
     "bitta qo‘shiq ketma-ket videolarda takrorlanmaydi.\n"
-    "🤖 Ovozni o‘zingiz yozmasangiz, matn tagidagi «ElevenLabs ovozida o‘qit» tugmasini bosing (/ovoz — diktor).\n"
+    "🤖 Ovozni o‘zingiz yozmasangiz, matn tagidagi «🗣 Gemini ovozida o‘qit» (yoki «ElevenLabs ovozida o‘qit», "
+    "/ovoz — diktor) tugmasini bosing.\n"
+    "🗣 Matnni ovozga aylantirish: /ovozla — matn yuborasiz, Gemini o‘zbekcha o‘qib, mp3 qaytaradi (ovoz, ohang va "
+    "tezlikni tanlaysiz).\n"
     "📖 Manga-video: /manga — manga sahifalarini yuborasiz, men panellarni qirqaman, Gemini har panelga "
     "o‘zbekcha matn yozadi va subtitrli vertikal video yasayman.\n\n"
-    "Buyruqlar: /4k (yoki /sifat) — videoni 4K qilish, /manga — manga-video, /uzunlik — video uzunligi, /musiqa — qo‘shiqlar ro‘yxati, "
+    "Buyruqlar: /ovozla — matnni ovozga aylantirish, /4k (yoki /sifat) — videoni 4K qilish, /manga — manga-video, "
+    "/uzunlik — video uzunligi, /musiqa — qo‘shiqlar ro‘yxati, "
     "/janr — qo‘shiq janrini to‘g‘rilash, "
     + ("/kod 125 — kodni o‘zgartirish, " if ASK_CODE else "") +
     "/bekor — joriy ishni to‘xtatish."
@@ -1761,6 +1801,8 @@ async def cmd_start(m: Message):
         warn.append(f"⚠️ Gemini: {esc(GEMINI_STATUS)}")
     if not BIG:
         warn.append("⚠️ API_ID/API_HASH kiritilmagan — 20 MB dan katta fayllar olinmaydi")
+    if GEMINI_API_KEY and ovoz.AVAILABLE is not None and not any(x in ovoz.AVAILABLE for x in ovoz.MODELS):
+        warn.append("⚠️ Gemini ovoz (TTS) modellari bu kalit uchun ro‘yxatda ko‘rinmadi — /ovozla ishlamasligi mumkin")
     if ELEVEN_KEY and not ELEVEN_STATUS.startswith("ishlaydi"):
         warn.append(f"⚠️ ElevenLabs: {esc(ELEVEN_STATUS)}")
     await m.answer(WELCOME + f"\n\nSizning ID: <code>{m.from_user.id}</code>" + ("\n\n" + "\n".join(warn) if warn else ""))
@@ -2161,7 +2203,9 @@ async def on_text(m: Message):
             return await m.answer("Server qayta ishga tushgani uchun avvalgi ish to‘xtab qolgan bo‘lishi mumkin. "
                                   f"«{esc(meta.get('name') or meta.get('file_name') or 'kino')}» bilan davom ettiraymi?",
                                   reply_markup=kb([("🔁 Davom ettirish", "resume")]))
-        return await m.answer("Kinoni fayl qilib yuboring 🎬 (/start — yo‘riqnoma)")
+        mk = ovozbot.offer(m)
+        return await m.answer("Kinoni fayl qilib yuboring 🎬 (/start — yo‘riqnoma)"
+                              + ("\n\n🗣 Yoki shu matnni o‘zbekcha ovozga aylantiraymi?" if mk else ""), reply_markup=mk)
     job.last = time.time()
     if job.asking == "name":
         job.name, code = split_name_code(text)
@@ -2262,6 +2306,21 @@ async def on_tts(c: CallbackQuery):
             return await bot.send_message(job.chat_id, "⏳ Hozir ishlayapman, biroz kuting…")
         job.busy = "tts"
     asyncio.create_task(tts_job(job))
+
+
+@dp.callback_query(F.data == "gtts")
+async def on_gemini_tts(c: CallbackQuery):
+    await c.answer()
+    job = JOBS.get(c.from_user.id)
+    if not job or not allowed(c.from_user.id) or not job.script or not job.movie:
+        return await bot.send_message(c.from_user.id, "Bu ish eskirgan. Kinoni qaytadan yuboring 🎬")
+    if not GEMINI_API_KEY:
+        return await bot.send_message(job.chat_id, "Gemini kaliti kiritilmagan.")
+    async with job.lock:
+        if job.busy:
+            return await bot.send_message(job.chat_id, "⏳ Hozir ishlayapman, biroz kuting…")
+        job.busy = "tts"
+    asyncio.create_task(gemini_tts_job(job))
 
 
 @dp.message(Command("ovoz"))
@@ -2537,6 +2596,8 @@ async def check_gemini():
                 return
             data = await r.json(content_type=None)
         names = {m.get("name", "").split("/")[-1] for m in data.get("models", [])}
+        ovoz.set_available(names)
+        log.info("Gemini ovoz (TTS): %s", ovoz.models_status())
         avail = [m for m in gem.models if m in names]
         if avail:
             gem.models = avail
@@ -2547,12 +2608,58 @@ async def check_gemini():
         log.info("Gemini: %s", GEMINI_STATUS)
 
 
+TTS_TEST_VER = "1"   # ovoz kodi o'zgarsa oshiriladi — yangi kod bilan bir marta haqiqiy so'rov bilan tekshiriladi
+
+
+async def tts_selftest():
+    """Yangi kod bilan birinchi ishga tushganda Gemini ovozini bitta qisqa so'rov bilan tekshiradi (natija logda:
+    «Gemini ovoz sinovi ✅/❌»). Asosiy modelning limitini tejash uchun avval Flash-Lite. Muvaffaqiyatli natija
+    qadalgan ro'yxatda saqlanadi — keyingi qayta ishga tushishlarda takrorlanmaydi (bepul limit kichik)."""
+    await asyncio.sleep(30)
+    if not (GEMINI_API_KEY and OWNER_IDS):
+        return
+    oid = next(iter(OWNER_IDS))
+    try:
+        lib = await music.load(bot, oid, WORK_DIR)
+        if lib.get("_tmp") or lib.get("tts_test") == TTS_TEST_VER:
+            return
+        d = os.path.join(WORK_DIR, "tts_selftest")
+        os.makedirs(d, exist_ok=True)
+        order = sorted(ovoz.MODELS, key=lambda m: "lite" not in m)
+        for model in order:
+            t0 = time.time()
+            try:
+                parts = await ovoz._request(HTTP, GEMINI_API_KEY, model, "Salom! Bu ovoz sinovi: 2026-yil.", "Charon",
+                                            ovoz.style_prompt("hikoya"))
+            except ovoz.TTSError as e:
+                log.warning("Gemini ovoz sinovi: %s — %s %s", model, e.status, str(e)[:300])
+                if e.status in (401, 403) or (e.retryable and not e.per_day):
+                    return
+                continue
+            data, mime = parts[0]
+            f = ovoz._write_audio(data, mime, os.path.join(d, "t"))
+            dur = await video.audio_duration(f)
+            shape = "eski (prebuiltVoiceConfig)" if model in ovoz.LEGACY else "yangi (voice + speech_metadata)"
+            log.info("Gemini ovoz sinovi ✅ %s: %.1f s ovoz, %s, %d bayt, so'rov shakli: %s, %.0fs", model, dur,
+                     mime or ("WAV" if data[:4] == b"RIFF" else "?"), len(data), shape, time.time() - t0)
+            if dur > 0.3:
+                lib["tts_test"] = TTS_TEST_VER
+                music.save_soon(bot, oid)
+            return
+        log.warning("Gemini ovoz sinovi ❌: hech bir model ovoz bermadi")
+    except Exception as e:
+        log.warning("Gemini ovoz sinovi o'tkazilmadi: %r", e)
+    finally:
+        shutil.rmtree(os.path.join(WORK_DIR, "tts_selftest"), ignore_errors=True)
+
+
 async def on_startup():
     global HTTP, ELEVEN_STATUS
     os.makedirs(WORK_DIR, exist_ok=True)
     HTTP = aiohttp.ClientSession()
     asyncio.create_task(keepalive())
     await check_gemini()
+    asyncio.create_task(tts_selftest())
     if ELEVEN_KEY:
         ok, info = await eleven.check(HTTP, ELEVEN_KEY)
         ELEVEN_STATUS = ("ishlaydi ✅ " if ok else "xato: ") + info
@@ -2560,6 +2667,7 @@ async def on_startup():
     try:
         await bot.set_my_commands([c for c in [
             BotCommand(command="start", description="Yo‘riqnoma"),
+            BotCommand(command="ovozla", description="Matnni o‘zbekcha ovozga aylantirish (Gemini)"),
             BotCommand(command="sifat", description="Videoni 4K qilish (/4k)"),
             BotCommand(command="manga", description="Manga sahifalaridan video yasash"),
             BotCommand(command="bekor", description="Joriy ishni to‘xtatish"),

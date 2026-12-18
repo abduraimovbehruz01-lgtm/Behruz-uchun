@@ -1,8 +1,8 @@
 """Manga-video: botdagi /manga buyrug'i.
 
 Oqim: /manga → manga sahifalari (rasm yoki ZIP/CBZ) → «✅ Tugadi» → bot panellarni kesib raqamlangan rasm yuboradi →
-Gemini panellarni ko'rib har biriga o'zbekcha matn yozadi (yoki siz o'zingiz yuborasiz) → ovozsiz, ElevenLabs ovozi bilan yoki o'zingiz yuborgan audio
-(Blox lab, o'z ovozingiz) bilan subtitrli vertikal (9:16) video yasaydi, qo'shiq qo'shadi.
+Gemini panellarni ko'rib har biriga o'zbekcha matn yozadi (yoki siz o'zingiz yuborasiz) → ovozsiz, Gemini yoki ElevenLabs ovozi bilan yoki o'zingiz
+yuborgan audio (Blox lab, o'z ovozingiz) bilan subtitrli vertikal (9:16) video yasaydi, qo'shiq qo'shadi.
 
 Bu modul bot.py dagi umumiy narsalardan (bot, dp, music, gem, HEAVY ...) foydalanadi: setup() ularni oladi va
 handlerlarni dp ga BIRINCHI bo'lib ro'yxatdan o'tkazadi (kino oqimiga xalaqit bermaslik uchun faqat /manga seansi
@@ -424,6 +424,8 @@ def _choice_text(s):
     t = (f"📝 Matn tayyor: <b>{n_txt}</b> ta qator, <b>{len(s.panels)}</b> ta panel.\n\n"
          "Endi tanlang:\n"
          "🎬 <b>Ovozsiz</b> — subtitr va qo‘shiq.\n")
+    if D.ovoz is not None:
+        t += "🗣 <b>Gemini</b> — bot matnni o‘zi o‘qitadi (o‘zbekcha, /ovozla dagi ovoz bilan).\n"
     if D.eleven_key:
         t += "🎙 <b>ElevenLabs</b> — bot matnni o‘zi o‘qitadi.\n"
     t += ("🎤 <b>O‘z audiongiz</b> — Blox lab yoki o‘zingiz yozgan ovozni shu yerga yuboring (forward ham bo‘ladi): "
@@ -433,6 +435,8 @@ def _choice_text(s):
 
 def _choice_kb(s, with_orig=False, regen=False):
     rows = [[("🎬 Ovozsiz yasash", "mg_go")]]
+    if D.ovoz is not None:
+        rows.append([("🗣 Gemini bilan o‘qit", "mg_gtts")])
     if D.eleven_key:
         rows.append([("🎙 ElevenLabs bilan o‘qit", "mg_eleven")])
     rows.append([("📋 Ovoz uchun matn", "mg_copy")])
@@ -901,6 +905,37 @@ async def eleven_render(s):
         await _st(st, txt + "\n\n🎤 Blox lab yoki o‘z ovozingizni audio qilib yuborsangiz ham bo‘ladi.")
 
 
+async def gemini_render(s):
+    """Gemini (TTS) bilan matnni o'qitib, ovozli video yasaydi. Hamma qatorlar bitta so'rovda o'qitiladi
+    (bepul limit kichik), qatorlar ovozga keyin moslanadi (voice_segments)."""
+    prev = "done" if s.out else "texts"
+    s.state = "busy"
+    st = await D.bot.send_message(s.chat_id, "🗣 Gemini matnni o‘qiyapti…")
+    try:
+        lines = [_tts_line(t) for t in _voice_lines(s.texts)]
+        s.seq += 1
+        audio = os.path.join(s.dir, f"gemini_{s.seq}.mp3")
+
+        def note(text):
+            asyncio.create_task(_st(st, text))
+        info = await D.ovoz.narrate(s.chat_id, "\n".join(lines), audio, notify=note, story=True)
+        await _st(st, f"✅ Ovoz tayyor: {esc(info['label'])}, {fmt_sec(info['dur'])}")
+        s.state = prev
+        await voice_render(s, audio, st, info["label"])
+    except asyncio.CancelledError:
+        raise
+    except Exception as e:
+        s.state = prev
+        mark(s)
+        if isinstance(e, D.ovoz_err):
+            log.warning("manga gemini ovoz xato: %s", e)
+            txt = f"❌ Gemini ovoz: {esc(D.ovoz_friendly(e))}"
+        else:
+            log.exception("manga gemini ovoz xato")
+            txt = f"❌ Ovoz yaratilmadi: {esc(D.short_err(e))}"
+        await _st(st, txt + "\n\n🎤 Blox lab yoki o‘z ovozingizni audio qilib yuborsangiz ham bo‘ladi.")
+
+
 async def finish(s, st=None, other=False):
     """Qo'shiq (va ovoz) qo'shib, tayyor videoni yuboradi."""
     s.state = "busy"
@@ -938,6 +973,8 @@ async def finish(s, st=None, other=False):
             rows.append([("🎵 Boshqa qo‘shiq", "mg_mnext"), ("🔇 Qo‘shiqsiz", "mg_mnone")])
         elif s.no_music:
             rows.append([("🎵 Qo‘shiq qo‘shish", "mg_mback")])
+        if not voiced and D.ovoz is not None:
+            rows.append([("🗣 Gemini bilan o‘qit", "mg_gtts")])
         if not voiced and D.eleven_key:
             rows.append([("🎙 ElevenLabs bilan o‘qit", "mg_eleven")])
         if not voiced:
@@ -1040,6 +1077,15 @@ async def on_cb(c: CallbackQuery):
             return await c.answer("Avval matnni yuboring.", show_alert=True)
         await c.answer()
         return await send_voice_text(s)
+    if act == "mg_gtts":
+        if s.state not in ("texts", "done") or not _voice_lines(s.texts):
+            return await c.answer("Avval matnni yuboring.", show_alert=True)
+        if D.ovoz is None:
+            return await c.answer("Gemini ulanmagan.", show_alert=True)
+        await c.answer()
+        await unbutton()
+        _stop_auto(s)
+        return await gemini_render(s)
     if act == "mg_eleven":
         if s.state not in ("texts", "done") or not _voice_lines(s.texts):
             return await c.answer("Avval matnni yuboring.", show_alert=True)
@@ -1141,6 +1187,9 @@ def setup(**deps):
         eleven = None
         gemini = None
         eleven_key = ""
+        ovoz = None            # ovozbot moduli (Gemini TTS), kalit bo'lmasa None
+        ovoz_err = Exception
+        ovoz_friendly = str
 
     D = _D()
     for k, v in deps.items():

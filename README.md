@@ -8,7 +8,7 @@ Telegram bot: kinoni yuborasiz → bot 1 daqiqalik o‘zbekcha hikoya matnini yo
 2. Bot kino nomini va kodini so‘raydi. Fayl izohiga `Nomi, 125` deb yozsangiz, so‘ramaydi.
 3. Gemini kinoning ovozini «eshitib», qahramonlarni, qisqacha mazmunni va muhim lahzalarni vaqti bilan topadi, so‘ng kinoni ko‘rmagan odam ham tushunadigan hikoya matnini yozadi (standart 2 daqiqa, `/uzunlik` bilan 1–3 daqiqa).
 4. Hikoya eng qiziq joyida to‘xtaydi. Oxirida bot yoki kod aytilmaydi: kod butun video davomida pastda yoziladi (har kinoda boshqa uslubda — pastda «Videodagi kod yozuvi»).
-5. Siz matnni o‘qib, ovozli xabar yuborasiz. Har gapdan keyin bir lahza to‘xtasangiz, sahnalar aniqroq mos tushadi.
+5. Siz matnni o‘qib, ovozli xabar yuborasiz. Har gapdan keyin bir lahza to‘xtasangiz, sahnalar aniqroq mos tushadi. Yoki matn tagidagi «🗣 Gemini ovozida o‘qit» tugmasini bosasiz — bot matnni o‘zi o‘qitadi (pastda «Matnni ovozga aylantirish»).
 6. Bot har gapga mos sahnalarni oladi: har biri ~2 soniya, boshida tezroq almashadi, sahna almashgan joydan boshlanadi.
 7. Video namunadek bo‘ladi: kvadrat 1080×1080 (720p kinodan 720×720), yengil kino rangi va vinyetka. Eng pastda «Kino kodi: 125» (anime bo‘lsa «Anime kodi: 125») — har kinoda boshqa shrift va rangda. Kino yoki animeligini Gemini o‘zi aniqlaydi, matn tagidagi «🏷 … 🔁» tugmasi bilan almashtirsa bo‘ladi.
 8. Ovoz aralashtiriladi: sizning ovozingiz baland, kinoning ovozi orqada past eshitiladi, siz gapirganda yanada pasayadi. Balandlik Instagram me’yoriga (−14 LUFS) keltiriladi.
@@ -16,7 +16,25 @@ Telegram bot: kinoni yuborasiz → bot 1 daqiqalik o‘zbekcha hikoya matnini yo
 
 Matnni o‘zgartirmoqchi bo‘lsangiz, yangi matnni yozib yuborasiz. «🔄 Boshqa matn» tugmasi boshqa variant yozdiradi. Yangi ovoz yuborsangiz, video qaytadan yig‘iladi.
 
-Buyruqlar: `/start`, `/bekor`, `/musiqa`, `/janr`, `/uzunlik`, `/manga`.
+Buyruqlar: `/start`, `/ovozla`, `/bekor`, `/musiqa`, `/janr`, `/uzunlik`, `/manga`, `/4k`, `/kod`, `/ovoz`.
+
+## Matnni ovozga aylantirish (`/ovozla`)
+
+Matnni o‘zbekcha ovozga aylantiradi — Gemini 3.8 Flash TTS (130 ta til, o‘zbek tili ham bor). Kod: `ovoz.py` (Gemini so‘rovi, raqamlar, bo‘laklash), `ovozbot.py` (Telegram qismi).
+
+1. `/ovozla` ni bosing (yoki kino yubormasdan matn yozsangiz — bot «🗣 Shu matnni ovozga aylantirish» tugmasini taklif qiladi). Matnga **reply** qilib `/ovozla` yozsangiz — o‘sha matn o‘qitiladi; `/ovozla Salom!` — darhol.
+2. Matnni yuboring — bot mp3 qaytaradi (sarlavhasida matn boshi, izohida ovoz, ohang, tezlik, davomiyligi). Uzun matnni Telegram bir necha xabarga bo‘lsa — 2 soniya kutib birlashtiriladi; `.txt` fayl ham bo‘ladi (200 KB gacha).
+3. Ovoz tagidagi tugmalar: «🔁 Qayta o‘qit» (yangi variant), «🗣 Boshqa ovoz» (12 ta: 6 erkak, 6 ayol), «🎭 Ohang» (oddiy, hikoyachi, sirli, jo‘shqin, quvnoq, g‘amgin, ertakchi, rasmiy, pichirlab), «⏩ Tezlik» (0.9x–1.5x). Tanlov eslab qolinadi (qadalgan «musiqalar.json» da, `tts`).
+4. Ovoz rejimi `/bekor`, «❌ Chiqish», kino (video/fayl) yoki `/manga`, `/4k` yuborilganda, yoki 1 soat jimlikdan keyin o‘chadi. Rejim yoqiq bo‘lganda yuborilgan matnlar ovozga aylanadi (hikoya matnini o‘zgartirish uchun avval `/bekor`).
+
+Qanday ishlaydi:
+
+- Matn tozalanadi (emoji, havola, `#`, `*` olib tashlanadi), raqamlar o‘zbekcha so‘z bilan yoziladi: «1991-yil 31-avgust» → «ming to‘qqiz yuz to‘qson birinchi yil o‘ttiz birinchi avgust», «25%» → «yigirma besh foiz», «2,5» → «ikki butun o‘ndan besh», «$100» → «yuz dollar», «5ta» → «beshta», «05.06.2020», «9:30», telefon raqamlari. Kirill yozuvidagi o‘zbekcha matnda raqamlar kirillcha yoziladi. Inglizcha va ruscha matnga tegilmaydi.
+- Matn so‘zma-so‘z o‘qiladi, ohang alohida beriladi (`speech_metadata.style`). Kulgi, xo‘rsinish, pauza uchun matn ichiga inglizcha teg: `<laugh>`, `<sigh>`, `<short pause>`, `<whispers>`.
+- Har matn **bitta so‘rov** (4500 belgidan uzuni bo‘laklanadi). Bepul tarifda kunlik limit kichik (har model uchun alohida), shuning uchun asosiy model limiti tugasa — `gemini-3.8-flash-lite-tts` (u ham o‘zbekchani biladi), izohda yoziladi. Band bo‘lsa (daqiqalik limit) — Google aytgan vaqtcha kutib, o‘zi yana urinadi. Kunlik limit Toshkent vaqti bilan 12:00–13:00 da yangilanadi.
+- Tezlikni o‘zgartirish limitni sarflamaydi: tayyor ovoz ffmpeg bilan tezlashtiriladi (ohang o‘zgarmaydi). Balandlik −16 LUFS ga keltiriladi, mp3 160 kbit/s.
+- Hikoya-video («🗣 Gemini ovozida o‘qit») va manga-video («🗣 Gemini bilan o‘qit») ham shu sozlamalar bilan o‘qitiladi (ohang «Oddiy» bo‘lsa — «Hikoyachi»); butun matn bitta so‘rovda, gaplar ovozga keyin Gemini bilan moslanadi.
+- Yangi kod bilan birinchi ishga tushganda bot bitta qisqa so‘rov bilan ovozni tekshiradi (logda «Gemini ovoz sinovi ✅»), natija saqlanadi va qayta ishga tushganda takrorlanmaydi.
 
 ## Video sifati
 
@@ -113,7 +131,7 @@ Manga yoki webtoon sahifalaridan, o‘zingiz yozgan o‘zbekcha matn bilan verti
 2. «✅ Tugadi» ni bosing. Bot panellarni oq/qora oraliqlar bo‘yicha qirqib, raqamlangan rasm yuboradi.
 3. Matnni yuboring: **har panel uchun bitta qator** (1-qator → 1-panel). Matn kerak bo‘lmasa qatorga `-` yozing. Qatorlarni raqam bilan ham yozsa bo‘ladi (`3. matn`), shunda faqat shu panellarga qo‘yiladi. Qator kam bo‘lsa, qolgan panellar matnsiz chiqadi (bot so‘raydi). Matn inglizcha yoki boshqa tilda bo‘lsa, Gemini uni o‘zbekchaga (lotin) o‘giradi va avval sizga ko‘rsatadi: «🎬 Yasash» yoki «↩️ Asl matn bilan yasash». O‘zbekcha matn o‘zgarmaydi.
 4. Bot videoni yasaydi: panel sekin yaqinlashadi, uzun panel yuqoridan pastga suriladi, eni kichik panelning orqasida xira fon bo‘ladi. Yuqori chapda Telegram belgisi va **MANHORA** yozuvi, pastda qalin oq subtitr. Qo‘shiq kutubxonadan olinadi (kino ovozi yo‘q).
-5. **Ovoz** (matndan keyin tanlanadi): «🎬 Ovozsiz yasash»; «🎙 ElevenLabs bilan o‘qit» — bot `/ovoz` da tanlangan diktor bilan o‘qitadi; yoki audioni shu yerga yuborasiz (Blox lab, o‘z ovozingiz — forward ham bo‘ladi). Bot Gemini bilan har qator ovozda qayerda boshlanishini topadi (Gemini javob bermasa — pauzalar bo‘yicha), chegarani gaplar orasidagi pauzaga suradi: har panel o‘z gapi davomida turadi, matnsiz panel 1,3 s. Ovoz baland, qo‘shiq ~15 dB past va gapirganda yana pasayadi. «📋 Ovoz uchun matn» — Blox lab'ga tashlash uchun toza matn (tartib bilan). Uzun matnni Telegram bir necha xabarga bo‘lsa ham bot ularni birlashtiradi (2 soniya kutadi).
+5. **Ovoz** (matndan keyin tanlanadi): «🎬 Ovozsiz yasash»; «🗣 Gemini bilan o‘qit» — `/ovozla` dagi ovoz bilan; «🎙 ElevenLabs bilan o‘qit» — bot `/ovoz` da tanlangan diktor bilan o‘qitadi; yoki audioni shu yerga yuborasiz (Blox lab, o‘z ovozingiz — forward ham bo‘ladi). Bot Gemini bilan har qator ovozda qayerda boshlanishini topadi (Gemini javob bermasa — pauzalar bo‘yicha), chegarani gaplar orasidagi pauzaga suradi: har panel o‘z gapi davomida turadi, matnsiz panel 1,3 s. Ovoz baland, qo‘shiq ~15 dB past va gapirganda yana pasayadi. «📋 Ovoz uchun matn» — Blox lab'ga tashlash uchun toza matn (tartib bilan). Uzun matnni Telegram bir necha xabarga bo‘lsa ham bot ularni birlashtiradi (2 soniya kutadi).
 6. Tugmalar: «🎵 Boshqa qo‘shiq», «🔇 Qo‘shiqsiz», «🔄 Matnni o‘zgartirish». Panellar teskari tartibda chiqsa (yapon manga), tugma bilan o‘qish yo‘nalishini almashtiring.
 
 Sozlamalar (ixtiyoriy): `MANGA_BADGE` (yuqoridagi yozuv, standart `MANHORA`), `MANGA_FPS` (24), `MANGA_W` (720), `MANGA_MIN_SEC` (2.2), `MANGA_SEC_PER_CHAR` (0.075), `MANGA_MAX_PANELS` (200).
@@ -149,6 +167,11 @@ PDF sahifalari rasmga aylantiriladi (300 sahifagacha). Juda uzun sahifalar (webt
 | `PLAIN_VOICE_RMS` | Personajlar ovozi balandligi, dBFS (standart −15) | yo‘q |
 | `DIALOG_FILTER` | Stereo kinodan personajlar ovozini ajratuvchi ffmpeg filtri (standart `dialoguenhance=original=0:enhance=1:voice=8`; `0` — ajratmasdan) | yo‘q |
 | `PLAIN_BG` | `1` — eski usul: kinoning to‘liq ovozi qoladi, qo‘shiq orqada past (`PLAIN_MUSIC_DB`, standart −9) | yo‘q |
+| `TTS_MODELS` | Ovoz modellari, vergul bilan (standart `gemini-3.8-flash-tts,gemini-3.8-flash-lite-tts`; birinchisi ishlamasa keyingisi) | yo‘q |
+| `TTS_VOICE` | Standart ovoz (Charon) — tugmadagi 12 tadan biri | yo‘q |
+| `TTS_NUMBERS` | `0` bo‘lsa, raqamlar so‘zga aylantirilmaydi | yo‘q |
+| `TTS_CHUNK`, `TTS_MAX_CHARS` | Bitta so‘rovdagi va bitta matndagi eng ko‘p belgi (4500 va 20000) | yo‘q |
+| `TTS_WAIT_MAX` | Gemini band bo‘lsa, jami necha soniya kutadi (180) | yo‘q |
 | `MUSIC_SCAN_MAX` | Ro‘yxatni tiklashda chat tarixidagi nechta oxirgi xabar ko‘riladi (standart 20000) | yo‘q |
 
 ## Server
