@@ -2616,12 +2616,15 @@ async def tts_selftest():
     «Gemini ovoz sinovi ✅/❌»). Asosiy modelning limitini tejash uchun avval Flash-Lite. Muvaffaqiyatli natija
     qadalgan ro'yxatda saqlanadi — keyingi qayta ishga tushishlarda takrorlanmaydi (bepul limit kichik)."""
     await asyncio.sleep(30)
-    if not (GEMINI_API_KEY and OWNER_IDS):
+    if not GEMINI_API_KEY:
         return
-    oid = next(iter(OWNER_IDS))
+    oid = next(iter(OWNER_IDS)) if OWNER_IDS else None
+    marker = os.path.join(WORK_DIR, f".tts_test_{TTS_TEST_VER}")   # OWNER_IDS bo'lmasa — diskdagi belgi
     try:
-        lib = await music.load(bot, oid, WORK_DIR)
-        if lib.get("_tmp") or lib.get("tts_test") == TTS_TEST_VER:
+        lib = await music.load(bot, oid, WORK_DIR) if oid else None
+        if lib is not None and (lib.get("_tmp") or lib.get("tts_test") == TTS_TEST_VER):
+            return
+        if lib is None and os.path.exists(marker):
             return
         d = os.path.join(WORK_DIR, "tts_selftest")
         os.makedirs(d, exist_ok=True)
@@ -2643,8 +2646,11 @@ async def tts_selftest():
             log.info("Gemini ovoz sinovi ✅ %s: %.1f s ovoz, %s, %d bayt, so'rov shakli: %s, %.0fs", model, dur,
                      mime or ("WAV" if data[:4] == b"RIFF" else "?"), len(data), shape, time.time() - t0)
             if dur > 0.3:
-                lib["tts_test"] = TTS_TEST_VER
-                music.save_soon(bot, oid)
+                if lib is not None:
+                    lib["tts_test"] = TTS_TEST_VER
+                    music.save_soon(bot, oid)
+                with open(marker, "w") as fh:
+                    fh.write(model)
             return
         log.warning("Gemini ovoz sinovi ❌: hech bir model ovoz bermadi")
     except Exception as e:
