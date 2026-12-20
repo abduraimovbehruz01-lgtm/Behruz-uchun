@@ -173,9 +173,10 @@ PDF sahifalari rasmga aylantiriladi (300 sahifagacha). Juda uzun sahifalar (webt
 | `TTS_CHUNK`, `TTS_MAX_CHARS` | Bitta so‘rovdagi va bitta matndagi eng ko‘p belgi (4500 va 20000) | yo‘q |
 | `TTS_WAIT_MAX` | Gemini band bo‘lsa, jami necha soniya kutadi (180) | yo‘q |
 | `MUSIC_SCAN_MAX` | Ro‘yxatni tiklashda chat tarixidagi nechta oxirgi xabar ko‘riladi (standart 20000) | yo‘q |
+| `KEEP_AWAKE` | `0` bo‘lsa, server ishdan 3 soat keyin uxlaydi (bepul soatlarni tejaydi, lekin uxlagan botni Telegram xabari uyg‘ota olmaydi). Standart `1` — doim uyg‘oq | yo‘q |
 
 ## Server
 
 Render’da Docker xizmat sifatida ishlaydi. Bepul tarif (0.15 CPU, 512 MB) da 2 daqiqalik video taxminan 10–18 daqiqada yig‘iladi (720p kinodan tezroq). Starter tarifi (0.5 CPU) ~3 barobar tez.
 Server ish o‘rtasida kutilmaganda o‘chsa (masalan, xotira yetmay), qayta yonganda bot «⚠️ Server qayta ishga tushdi… «🔁 Davom ettirish»» deb xabar beradi (og‘ir ish belgisi qadalgan ro‘yxatda saqlanadi).
-Bepul tarifda server 15 daqiqa jim tursa uxlaydi. Ish ketayotganda bot o‘zini uyg‘oq ushlab turadi. Kino fayli faqat ish davomida saqlanadi, keyin o‘chiriladi.
+Bepul tarifda server 15 daqiqa jim tursa uxlaydi. 2026-yil 19-dekabrdan beri Telegram xabari uxlagan serverni uyg‘otmayapti (xabar Telegram navbatida qoladi), shuning uchun bot o‘zini doim uyg‘oq ushlab turadi: har 4 daqiqada o‘z manziliga so‘rov yuboradi (`KEEP_AWAKE=1`, standart). Bepul tarifning oylik 750 soati shu bitta xizmatga yetadi (31 kunlik oy — 744 soat); hisobga boshqa bepul xizmat qo‘shilsa, soat yetmay qoladi. `KEEP_AWAKE=0` — eski holat: faqat ish ketayotganda va oxirgi ishdan keyin 3 soat. Ishga tushganda Telegram navbatida kutib qolgan xabarlar soni va Telegram’ning oxirgi xatosi logga yoziladi. Kino fayli faqat ish davomida saqlanadi, keyin o‘chiriladi.

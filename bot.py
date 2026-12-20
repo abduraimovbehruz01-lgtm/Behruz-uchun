@@ -71,6 +71,8 @@ CODE_LABEL = {"kino": os.environ.get("CODE_LABEL_KINO", "Kino kodi: {kod}"),
 ANIME_TAGS = os.environ.get("ANIME_HASHTAGS", "#anime #animelar #animeuz")
 BASE_TAGS = os.environ.get("BASE_HASHTAGS", "#kino #kinolar #film #filmlar")
 PUBLIC_URL = (os.environ.get("PUBLIC_URL") or os.environ.get("RENDER_EXTERNAL_URL") or "").rstrip("/")
+# 1 (standart) — server o'zini doim uyg'oq ushlab turadi; 0 — faqat ish ketayotganda va oxirgi ishdan keyin 3 soat
+KEEP_AWAKE = os.environ.get("KEEP_AWAKE", "1") != "0"
 PORT = int(os.environ.get("PORT", "10000"))
 WORK_DIR = os.environ.get("WORK_DIR", "/var/data/kino")
 MAX_BYTES = int(float(os.environ.get("MAX_FILE_GB", "2")) * 1024 ** 3)
@@ -2564,21 +2566,32 @@ async def on_button(c: CallbackQuery):
 # ---------------- Server ----------------
 
 async def keepalive():
-    """Bepul Render 15 daqiqa so'rov bo'lmasa uxlab qoladi va yuklangan kino o'chadi.
-    Ish ketayotganda (yoki ovoz kutilayotganda) server o'zini uyg'oq ushlab turadi."""
+    """Bepul Render 15 daqiqa so'rov bo'lmasa serverni uxlatadi (yuklangan kino ham o'chadi).
+    2026-12-19 dan beri Telegram xabari uxlagan serverni uyg'otmayapti: xabarlar Telegram navbatida qolib, faqat server
+    boshqa yo'l bilan uyg'onganda yetib keladi. Shuning uchun KEEP_AWAKE=1 (standart) da server o'zini doim uyg'oq
+    ushlab turadi: har 4 daqiqada o'z manziliga so'rov yuboradi, xato bo'lsa 1 daqiqadan keyin qayta uradi.
+    Bepul tarifning oylik 750 soati shu bitta xizmatga yetadi (31 kunlik oy — 744 soat).
+    KEEP_AWAKE=0 — eski holat: faqat ish ketayotganda (yoki ovoz kutilayotganda) va oxirgi ishdan keyin 3 soat."""
+    fails = 0
     while True:
-        await asyncio.sleep(240)
+        await asyncio.sleep(60 if fails else 240)
         now = time.time()
-        for uid, job in list(JOBS.items()):
-            if now - job.last > 6 * 3600:
-                JOBS.pop(uid, None)
-                await drop_job(job)
-        if PUBLIC_URL and (UP_ACTIVE or any(now - j.last < 3 * 3600 for j in JOBS.values())):
-            try:
-                async with HTTP.get(PUBLIC_URL + "/health", timeout=aiohttp.ClientTimeout(total=30)) as r:
-                    await r.read()
-            except Exception as e:
-                log.warning("keepalive: %r", e)
+        try:
+            for uid, job in list(JOBS.items()):
+                if now - job.last > 6 * 3600:
+                    JOBS.pop(uid, None)
+                    await drop_job(job)
+        except Exception as e:
+            log.warning("eski ishlarni tozalab bo'lmadi: %r", e)
+        if not (PUBLIC_URL and (KEEP_AWAKE or UP_ACTIVE or any(now - j.last < 3 * 3600 for j in JOBS.values()))):
+            continue
+        try:
+            async with HTTP.get(PUBLIC_URL + "/health", timeout=aiohttp.ClientTimeout(total=30)) as r:
+                await r.read()
+            fails = 0
+        except Exception as e:
+            fails += 1
+            log.warning("keepalive (%d): %r", fails, e)
 
 
 async def check_gemini():
@@ -2792,6 +2805,19 @@ def main():
         path = f"/tg/{secret[:16]}"
 
         async def set_hook():
+            # server uxlab yotganda Telegram xabarlarni yetkaza olmaganmi — logda ko'rinsin
+            try:
+                info = await bot.get_webhook_info()
+                if info.pending_update_count or info.last_error_message:
+                    err = ""
+                    if info.last_error_date:
+                        t = info.last_error_date
+                        t = t if isinstance(t, (int, float)) else t.timestamp()
+                        err = f"; Telegram'ning oxirgi xatosi {max(0, int((time.time() - t) // 60))} daqiqa oldin: " \
+                              f"{info.last_error_message}"
+                    log.info("Telegram navbatida %d ta xabar kutib turibdi%s", info.pending_update_count, err)
+            except Exception as e:
+                log.warning("webhook holati olinmadi: %r", e)
             await bot.set_webhook(PUBLIC_URL + path, secret_token=secret,
                                   allowed_updates=dp.resolve_used_update_types(), drop_pending_updates=False)
             log.info("Webhook: %s%s", PUBLIC_URL, "/tg/…")
