@@ -17,7 +17,7 @@ from aiohttp import web
 from aiogram import Bot, Dispatcher, F
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
-from aiogram.exceptions import TelegramBadRequest, TelegramRetryAfter
+from aiogram.exceptions import TelegramBadRequest, TelegramNetworkError, TelegramRetryAfter
 from aiogram.filters import Command, CommandStart, CommandObject
 from aiogram.client.session.middlewares.base import BaseRequestMiddleware
 from aiogram.methods import AnswerCallbackQuery
@@ -966,6 +966,7 @@ async def finish(job, layout, st=None, caption=True):
     caption=False — Instagram tavsifi qayta yuborilmaydi (masalan, faqat musiqa almashganda)."""
     job.busy = "render"
     job.mode = "story"
+    delivered, ready_out = False, None   # Telegram'ga ketdimi / qaysi tayyor fayl yuborilayotgan edi
     try:
         await mark_busy(job, "hikoya-video")
         if st is None:
@@ -1013,7 +1014,9 @@ async def finish(job, layout, st=None, caption=True):
         rows.append([("🔄 Boshqa matn", "regen"), ("🎵 Oddiy video", "plain")])
         rows.append([("🔼 4K qilish", "up4k")])
         job.last_out, job.last_total = out, job.timing["total"]
+        ready_out = out
         ids = await send_result(job, out, job.timing["total"], w, h, note, rows, st)
+        delivered = True
         remember_result(job, ids, "story")
         await st.delete()
         if caption:
@@ -1022,8 +1025,12 @@ async def finish(job, layout, st=None, caption=True):
         raise
     except Exception as e:
         log.exception("finish xato")
+        net = isinstance(e, TelegramNetworkError)
         if st:
-            await st.set(f"❌ Video tayyorlashda xatolik: {short_err(e)}", force=True)
+            await st.set("❌ Telegram bilan ulanish uzildi." if net else
+                         f"❌ Video tayyorlashda xatolik: {short_err(e)}", force=True)
+        if net and not delivered and ready_out and os.path.exists(ready_out) and story_ready(job):
+            await offer_resend(job, "v916" if job.layout == "vertical" else "v11")
     finally:
         job.busy = None
         job.last = time.time()
@@ -1199,6 +1206,7 @@ async def finish_plain(job, layout, st=None, caption=True):
     job.busy = "plain"
     job.mode = "plain"
     p = job.plain
+    delivered, ready_out = False, None   # Telegram'ga ketdimi / qaysi tayyor fayl yuborilayotgan edi
     try:
         await mark_busy(job, "oddiy video")
         if st is None:
@@ -1245,7 +1253,9 @@ async def finish_plain(job, layout, st=None, caption=True):
             rows.append([("✍️ Hikoya-video uchun matn yozish", "regen")])
         rows.append([("🔼 4K qilish", "up4k")])
         job.last_out, job.last_total = out, p["total"]
+        ready_out = out
         ids = await send_result(job, out, p["total"], w, h, note, rows, st)
+        delivered = True
         remember_result(job, ids, "plain")
         await st.delete()
         if caption:
@@ -1254,8 +1264,12 @@ async def finish_plain(job, layout, st=None, caption=True):
         raise
     except Exception as e:
         log.exception("oddiy finish xato")
+        net = isinstance(e, TelegramNetworkError)
         if st:
-            await st.set(f"❌ Video tayyorlashda xatolik: {short_err(e)}", force=True)
+            await st.set("❌ Telegram bilan ulanish uzildi." if net else
+                         f"❌ Video tayyorlashda xatolik: {short_err(e)}", force=True)
+        if net and not delivered and ready_out and os.path.exists(ready_out) and plain_ready(job):
+            await offer_resend(job, "plain")
     finally:
         job.busy = None
         job.last = time.time()
@@ -1285,6 +1299,46 @@ def video_mb():
     return video.BIG_MB if BIG is not None else None
 
 
+NET_RETRY_DELAYS = (5, 20, 60)   # Telegram bilan ulanish bir zum uzilsa — shuncha soniyadan keyin qayta yuboramiz
+
+
+def net_retryable(e):
+    """So'rov Telegram'ga yetib bormagan tarmoq xatosi (ulanib bo'lmadi / ulanish uzildi) — qayta yuborsa bo'ladi.
+    Vaqt tugashi (timeout) qayta urinilmaydi: video yetib borgan bo'lishi mumkin, ikki marta ketmasin."""
+    if not isinstance(e, TelegramNetworkError):
+        return False
+    orig = getattr(e, "original", None)
+    if orig is not None:
+        return isinstance(orig, (aiohttp.ClientOSError, aiohttp.ServerDisconnectedError))
+    msg = str(e)
+    return any(s in msg for s in ("ClientConnectorError", "ServerDisconnectedError", "ClientOSError",
+                                  "Cannot connect to host", "Connection reset by peer"))
+
+
+async def tg_retry(call, what):
+    """Telegram'ga yuborish: tarmoq bir zum uzilsa (2026-12-20 da tayyor video shu sabab yo'qolgan) — 5, 20 va
+    60 soniyadan keyin qayta urinadi. Boshqa xatolar o'zgarishsiz chiqadi."""
+    for i in range(len(NET_RETRY_DELAYS) + 1):
+        try:
+            return await call()
+        except TelegramNetworkError as e:
+            if i == len(NET_RETRY_DELAYS) or not net_retryable(e):
+                raise
+            log.warning("%s Telegram'ga ketmadi (%s), %d soniyadan keyin qayta urinaman", what, e,
+                        NET_RETRY_DELAYS[i])
+            await asyncio.sleep(NET_RETRY_DELAYS[i])
+
+
+async def offer_resend(job, cb):
+    """Video tayyor, lekin Telegram'ga ketmadi — «Qayta yuborish» tugmasi (video qayta yasalmaydi)."""
+    try:
+        await tg_retry(lambda: bot.send_message(job.chat_id, "📦 Video tayyor turibdi, faqat Telegram'ga yuborishda "
+                                                             "ulanish uzildi. Tugmani bosing — qayta yuboraman.",
+                                                reply_markup=kb([("🔁 Qayta yuborish", cb)])), "qayta yuborish tugmasi")
+    except Exception as e:
+        log.warning("qayta yuborish tugmasi ketmadi: %r", e)
+
+
 async def send_result(job, out, total, w, h, note, rows, st=None):
     """Tayyor videoni yuboradi. 49 MB dan katta bo'lsa — MTProto orqali (2 GB gacha), izoh va tugmalar alohida
     xabarda. U ishlamasa — video 45 MB ga siqiladi va oddiy yo'l bilan yuboriladi (video baribir yetib boradi).
@@ -1302,7 +1356,12 @@ async def send_result(job, out, total, w, h, note, rows, st=None):
             except Exception as e:
                 log.warning("katta video MTProto orqali ketmadi, siqib yuboraman: %r", e)
             else:
-                nm = await bot.send_message(job.chat_id, note, reply_markup=kb(*rows) if rows else None)
+                try:
+                    nm = await tg_retry(lambda: bot.send_message(job.chat_id, note,
+                                                                 reply_markup=kb(*rows) if rows else None), "izoh")
+                except Exception as e:   # video yetib bordi — izoh ketmasa ham ishni xato demaymiz
+                    log.warning("video ostidagi izoh ketmadi: %r", e)
+                    return [getattr(vm, "id", None)]
                 return [getattr(vm, "id", None), nm.message_id]
         if st:
             await st.set("📦 Video Telegram uchun siqilmoqda…", force=True)
@@ -1310,9 +1369,11 @@ async def send_result(job, out, total, w, h, note, rows, st=None):
         async with HEAVY:
             await video.shrink(out, small, total)
         out = small
-    sent = await bot.send_video(job.chat_id, FSInputFile(out, filename=name), duration=int(round(total)), width=w,
-                                height=h, supports_streaming=True, caption=note,
-                                reply_markup=kb(*rows) if rows else None, request_timeout=900)
+    sent = await tg_retry(lambda: bot.send_video(job.chat_id, FSInputFile(out, filename=name),
+                                                 duration=int(round(total)), width=w, height=h,
+                                                 supports_streaming=True, caption=note,
+                                                 reply_markup=kb(*rows) if rows else None, request_timeout=900),
+                          "video")
     return [sent.message_id]
 
 
