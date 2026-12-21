@@ -71,10 +71,18 @@ CODE_SPOKEN = CODE_ENABLED and os.environ.get("CODE_SPOKEN", "1") == "1"  # hiko
 CODE_SPOKEN_TEXT = os.environ.get("CODE_SPOKEN_TEXT", "Kino kodi: {kod}.")
 CODE_LABEL = {"kino": os.environ.get("CODE_LABEL_KINO", "Kino kodi: {kod}"),
               "anime": os.environ.get("CODE_LABEL_ANIME", "Anime kodi: {kod}")}
-# Ovozli (hikoya) videoning oxirgi gapi: kino/anime kodi va bot manzili. Oddiy (ovozsiz) videoga qo'shilmaydi.
-# O'chirish: SPOKEN_END=0. Matn: SPOKEN_END_TEXT — {label} = «Kino kodi: 125» yoki «Anime kodi: 125», {kod} = 125
+# Ovozli (hikoya) videoning oxirgi gapi — tomoshabinni qiziqtirib, kodni botga yuborishga chaqiradi (egasi so'ragan
+# andoza, 2026-12-21). Oddiy (ovozsiz) videoga qo'shilmaydi. O'chirish: SPOKEN_END=0.
+# Matn: SPOKEN_END_TEXT_KINO / SPOKEN_END_TEXT_ANIME ({kod} = 125); SPOKEN_END_TEXT — ikkalasiga bitta ({label}, {kod})
 SPOKEN_END = os.environ.get("SPOKEN_END", "1") != "0"
-SPOKEN_END_TEXT = os.environ.get("SPOKEN_END_TEXT", "{label}. Bot manzili profilda.")
+SPOKEN_END_TEXT = os.environ.get("SPOKEN_END_TEXT", "").strip()
+SPOKEN_END_TEXTS = {
+    "kino": os.environ.get("SPOKEN_END_TEXT_KINO",
+                           "Bu kinoni ko‘rmoqchimisiz? Unda profildagi botga {kod} kodini kiriting."),
+    "anime": os.environ.get("SPOKEN_END_TEXT_ANIME",
+                            "Bu animeni ko‘rmoqchimisiz? Unda profildagi botga {kod} kodini kiriting."),
+}
+OLD_END_RE = re.compile(r"(Kino|Anime) kodi: \S+\. Bot manzili profilda\.")   # 21-dekabrdagi birinchi andoza
 END_SPOKEN_ON = SPOKEN_END or CODE_SPOKEN or SPOKEN_CTA   # hikoya oxirida biror gap aytiladimi
 ANIME_TAGS = os.environ.get("ANIME_HASHTAGS", "#anime #animelar #animeuz")
 BASE_TAGS = os.environ.get("BASE_HASHTAGS", "#kino #kinolar #film #filmlar")
@@ -317,13 +325,29 @@ def split_sentences(text):
     return [s.strip() for s in re.split(r"(?<=[.!?…])\s+", text.strip()) if s.strip()]
 
 
+def end_text_for(kind, kod):
+    """Ovozli videoning oxirgi gapi shu tur (kino/anime) va kod uchun."""
+    if SPOKEN_END_TEXT:
+        label = CODE_LABEL.get(kind, CODE_LABEL["kino"]).format(kod=kod)
+        return SPOKEN_END_TEXT.format(label=label, kod=kod)
+    return SPOKEN_END_TEXTS.get(kind, SPOKEN_END_TEXTS["kino"]).format(kod=kod)
+
+
+def auto_end(job, matn):
+    """Oxirgi gapni bot o'zi qo'yganmi (joriy yoki eski andoza) — foydalanuvchi o'zi yozgan gap emas."""
+    if not matn:
+        return False
+    if job.code and matn in (end_text_for("kino", job.code), end_text_for("anime", job.code)):
+        return True
+    return bool(OLD_END_RE.fullmatch(matn.strip()))
+
+
 def spoken_end_text(job):
     """Hikoya oxirida ovoz bilan aytiladigan gap (kino kodi va bot manzili yoki CTA); kerak bo'lmasa None."""
     if not job.code:
         return None
     if SPOKEN_END:
-        label = CODE_LABEL.get(job.kind, CODE_LABEL["kino"]).format(kod=job.code)
-        return SPOKEN_END_TEXT.format(label=label, kod=job.code)
+        return end_text_for(job.kind, job.code)
     if CODE_SPOKEN:
         return CODE_SPOKEN_TEXT.format(kod=job.code)
     if SPOKEN_CTA:
@@ -356,7 +380,7 @@ def update_spoken_end(job, keep_custom=False):
         return None
     last = job.script[-1]
     if last.get("cta"):
-        if last["matn"] == end or keep_custom:
+        if last["matn"] == end or (keep_custom and not auto_end(job, last["matn"])):
             return None
         last["matn"] = end
     else:
@@ -864,7 +888,7 @@ async def send_script(job):
             "Matnni o‘zgartirmoqchi bo‘lsangiz, o‘zgartirilgan matnni yozib yuboring.</i>")
     if SPOKEN_END and ASK_CODE and not job.code and not job.code_skipped:
         word = "Anime" if job.kind == "anime" else "Kino"
-        text += (f"\n\n🔢 <i>{word} kodini yozsangiz, matn oxiriga «{word} kodi: … Bot manzili profilda.» gapi "
+        text += (f"\n\n🔢 <i>{word} kodini yozsangiz, matn oxiriga «{esc(end_text_for(job.kind, '…'))}» gapi "
                  "qo‘shiladi.</i>")
     text += "\n\n🎵 <i>Ovozsiz video kerak bo‘lsa — «Oddiy video»: kinoning eng qiziq sahnasi + qo‘shiq.</i>"
     rows = [[("🎵 Oddiy video (ovozsiz)", "plain")], [("🔄 Boshqa matn", "regen")]]
@@ -1703,8 +1727,8 @@ async def tts_job(job):
 
 
 async def code_before_voice(job, st):
-    """Gemini o'qishidan oldin: kod hali yozilmagan bo'lsa — so'raydi va kutadi, toki ovozning oxirida «Kino kodi: …
-    Bot manzili profilda» aytilsin. «➡️ Kodsiz davom etish» bosilsa (yoki 30 daqiqa javob bo'lmasa) — kodsiz o'qiladi."""
+    """Gemini o'qishidan oldin: kod hali yozilmagan bo'lsa — so'raydi va kutadi, toki ovozning oxirida «Bu kinoni
+    ko'rmoqchimisiz? Unda profildagi botga N kodini kiriting» aytilsin. «➡️ Kodsiz davom etish» bosilsa (yoki 30 daqiqa javob bo'lmasa) — kodsiz o'qiladi."""
     if SPOKEN_END and ASK_CODE and not job.code and not job.code_skipped:
         job.code_wait = True
         try:
@@ -1914,7 +1938,8 @@ WELCOME = (
     "🎵 Qo‘shiq (mp3) yuborsangiz, saqlab qo‘yaman va har videoga kino janriga mosini o‘zim tanlayman — "
     "bitta qo‘shiq ketma-ket videolarda takrorlanmaydi.\n"
     "🤖 Ovozni o‘zingiz yozmasangiz, matn tagidagi «🗣 Gemini ovozida o‘qit» tugmasini bosing.\n"
-    + ("🔢 Ovozli videoning oxirida kino kodi va «Bot manzili profilda» gapi aytiladi (oddiy videoda yo‘q).\n"
+    + (f"🔢 Ovozli videoning oxirida tomoshabinni qiziqtiradigan gap aytiladi: «{end_text_for('kino', '125')}» "
+       "(oddiy videoda yo‘q).\n"
        if SPOKEN_END and ASK_CODE else "") +
     "🗣 Matnni ovozga aylantirish: /ovozla — matn yuborasiz, Gemini o‘zbekcha o‘qib, mp3 qaytaradi (ovoz, ohang va "
     "tezlikni tanlaysiz).\n"
