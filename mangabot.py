@@ -291,7 +291,8 @@ def _texts_prompt(s, auto=False):
               "Boshqacha usul: qatorlarni raqam bilan yozsangiz (<code>3. matn</code>), faqat kerakli panellarga qo‘yiladi.\n"
               "🌐 Inglizcha yoki boshqa tilda yozsangiz ham bo‘ladi — o‘zbekchaga o‘giraman va avval sizga ko‘rsataman.\n"
               + ("🤖 Yoki «Matnni Gemini yozsin» tugmasini bosing — o‘zi yozib beradi.\n" if D.gem is not None else "")
-              + "🎙 Matndan keyin ovoz qo‘shish mumkin: ElevenLabs yoki o‘zingiz yuborgan audio (Blox lab, o‘z ovozingiz).\n\n")
+              + "🎙 Matndan keyin ovoz qo‘shish mumkin: " + ("Gemini, " if D.ovoz is not None else "")
+              + ("ElevenLabs, " if D.eleven_key else "") + "yoki o‘zingiz yuborgan audio (Blox lab, o‘z ovozingiz).\n\n")
     return t + "Panellar noto‘g‘ri kesilgan yoki tartibi teskari bo‘lsa — pastdagi tugma bilan o‘qish yo‘nalishini almashtiring."
 
 
@@ -1090,7 +1091,7 @@ async def on_cb(c: CallbackQuery):
         if s.state not in ("texts", "done") or not _voice_lines(s.texts):
             return await c.answer("Avval matnni yuboring.", show_alert=True)
         if not D.eleven_key:
-            return await c.answer("ElevenLabs ulanmagan.", show_alert=True)
+            return await c.answer("ElevenLabs ovozi o‘chirilgan — «🗣 Gemini bilan o‘qit» ni bosing.", show_alert=True)
         await c.answer()
         await unbutton()
         return await eleven_render(s)

@@ -43,7 +43,10 @@ API_ID = os.environ.get("API_ID", "").strip()
 API_HASH = os.environ.get("API_HASH", "").strip()
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "").strip() or None
-ELEVEN_KEY = os.environ.get("ELEVEN_API_KEY", "").strip()
+# ElevenLabs ovozi o'chirilgan (2026-12-21, egasining so'rovi bilan; bepul hisob o'zbek diktorlarini API orqali
+# bermaydi). Tugmalari ham, /ovoz ham ko'rinmaydi. Qayta yoqish: Render'da ELEVEN_ON=1
+ELEVEN_ON = os.environ.get("ELEVEN_ON", "0") == "1"
+ELEVEN_KEY = os.environ.get("ELEVEN_API_KEY", "").strip() if ELEVEN_ON else ""
 OWNER_IDS = {int(x) for x in re.findall(r"\d+", os.environ.get("OWNER_IDS", ""))}
 WATERMARK = os.environ.get("WATERMARK", "").strip()  # videodagi qo'shimcha yozuv (standart: yo'q)
 if WATERMARK.lower() in ("-", "0", "off", "none", "yoq", "yo'q", "yo‘q"):
@@ -68,6 +71,11 @@ CODE_SPOKEN = CODE_ENABLED and os.environ.get("CODE_SPOKEN", "1") == "1"  # hiko
 CODE_SPOKEN_TEXT = os.environ.get("CODE_SPOKEN_TEXT", "Kino kodi: {kod}.")
 CODE_LABEL = {"kino": os.environ.get("CODE_LABEL_KINO", "Kino kodi: {kod}"),
               "anime": os.environ.get("CODE_LABEL_ANIME", "Anime kodi: {kod}")}
+# Ovozli (hikoya) videoning oxirgi gapi: kino/anime kodi va bot manzili. Oddiy (ovozsiz) videoga qo'shilmaydi.
+# O'chirish: SPOKEN_END=0. Matn: SPOKEN_END_TEXT — {label} = «Kino kodi: 125» yoki «Anime kodi: 125», {kod} = 125
+SPOKEN_END = os.environ.get("SPOKEN_END", "1") != "0"
+SPOKEN_END_TEXT = os.environ.get("SPOKEN_END_TEXT", "{label}. Bot manzili profilda.")
+END_SPOKEN_ON = SPOKEN_END or CODE_SPOKEN or SPOKEN_CTA   # hikoya oxirida biror gap aytiladimi
 ANIME_TAGS = os.environ.get("ANIME_HASHTAGS", "#anime #animelar #animeuz")
 BASE_TAGS = os.environ.get("BASE_HASHTAGS", "#kino #kinolar #film #filmlar")
 PUBLIC_URL = (os.environ.get("PUBLIC_URL") or os.environ.get("RENDER_EXTERNAL_URL") or "").rstrip("/")
@@ -152,6 +160,7 @@ class Job:
     caption: str = ""
     tags: list = field(default_factory=list)
     voice: str | None = None
+    voice_script: list | None = None                  # ovoz yozilgan/o'qitilgan paytdagi matn (sahnalar shunga moslanadi)
     voice_parts: list = field(default_factory=list)   # [(fayl, soniya)] — ovoz bir nechta xabarda kelsa
     voice_anchors: dict | None = None                 # ElevenLabs bergan gap boshlanish vaqtlari
     expect_parts: int = 0                              # «1/2», «2/2» izohlaridan: nechta qism kutilyapti
@@ -309,9 +318,12 @@ def split_sentences(text):
 
 
 def spoken_end_text(job):
-    """Hikoya oxirida ovoz bilan aytiladigan gap (kino kodi yoki CTA); kerak bo'lmasa None."""
+    """Hikoya oxirida ovoz bilan aytiladigan gap (kino kodi va bot manzili yoki CTA); kerak bo'lmasa None."""
     if not job.code:
         return None
+    if SPOKEN_END:
+        label = CODE_LABEL.get(job.kind, CODE_LABEL["kino"]).format(kod=job.code)
+        return SPOKEN_END_TEXT.format(label=label, kod=job.code)
     if CODE_SPOKEN:
         return CODE_SPOKEN_TEXT.format(kod=job.code)
     if SPOKEN_CTA:
@@ -331,6 +343,36 @@ def cta_item(job, matn=None):
     else:
         a, b = dur * 0.7, dur * 0.7 + 30
     return {"matn": matn or CTA_TEXT.format(kod=job.code), "start": a, "end": b, "cta": True}
+
+
+def update_spoken_end(job, keep_custom=False):
+    """Kod yoki kino/anime turi o'zgarsa (yoki matn yangilansa): hikoya matnining oxirgi gapini (kod va bot manzili)
+    yangilaydi yoki qo'shadi. keep_custom — foydalanuvchi oxirgi gapni o'zi yozgan bo'lsa (kod bor), tegilmaydi.
+    Qaytaradi: yangi oxirgi gap (o'zgarmagan yoki kerak bo'lmasa — None)."""
+    if not job.script:
+        return None
+    end = spoken_end_text(job)
+    if not end:
+        return None
+    last = job.script[-1]
+    if last.get("cta"):
+        if last["matn"] == end or keep_custom:
+            return None
+        last["matn"] = end
+    else:
+        job.script.append(cta_item(job, end))
+    return end
+
+
+def end_note(job, end):
+    """Oxirgi gap qo'shilgani haqida qisqa izoh (ovoz hali yozilmagan bo'lsa)."""
+    if not end:
+        return ""
+    if job.busy == "tts":   # Gemini kodni kutib turibdi — o'qiganda oxirida aytadi
+        return f"\n🗣 Ovozning oxirida «{esc(end)}» deb aytiladi."
+    if job.voice:
+        return f"\n🎙 Keyingi ovozda oxirida «{esc(end)}» deb aytiladi."
+    return f"\n🎙 Matn oxiriga qo‘shildi: «{esc(end)}» — o‘zingiz o‘qisangiz, shu gapni ham o‘qing."
 
 
 async def write_checked(job):
@@ -633,8 +675,10 @@ async def resume_job(uid, chat_id):
         job.target_sec = int(meta.get("target_sec") or DEFAULT_LEN)
         job.kind, job.kind_manual = meta.get("kind") or "kino", bool(meta.get("kind_manual"))
         job.music_id, job.no_music = meta.get("music_id"), bool(meta.get("no_music"))
-        if not (CODE_SPOKEN or SPOKEN_CTA):
+        if not END_SPOKEN_ON:
             job.script = [x for x in job.script if not x.get("cta")] or job.script
+        else:
+            update_spoken_end(job, keep_custom=True)
     JOBS[uid] = job
     sm = await bot.send_message(chat_id, f"🔁 Davom ettiryapman: kinoni qaytadan yuklab olyapman ({human_mb(job.size)})…")
     job.status = Status(chat_id, sm.message_id)
@@ -818,6 +862,10 @@ async def send_script(job):
     text = (f"{title}🎙 <b>Shu matnni o‘qib, ovozli xabar yuboring:</b>\n\n{body}\n\n"
             "💡 <i>Har gapdan keyin bir lahza to‘xtab o‘qing — sahnalar ovozga aniq mos tushadi. "
             "Matnni o‘zgartirmoqchi bo‘lsangiz, o‘zgartirilgan matnni yozib yuboring.</i>")
+    if SPOKEN_END and ASK_CODE and not job.code and not job.code_skipped:
+        word = "Anime" if job.kind == "anime" else "Kino"
+        text += (f"\n\n🔢 <i>{word} kodini yozsangiz, matn oxiriga «{word} kodi: … Bot manzili profilda.» gapi "
+                 "qo‘shiladi.</i>")
     text += "\n\n🎵 <i>Ovozsiz video kerak bo‘lsa — «Oddiy video»: kinoning eng qiziq sahnasi + qo‘shiq.</i>"
     rows = [[("🎵 Oddiy video (ovozsiz)", "plain")], [("🔄 Boshqa matn", "regen")]]
     if CODE_VIDEO and job.code:
@@ -860,7 +908,8 @@ async def render(job):
         wav = os.path.join(job.dir, "voice.wav")
         await video.voice_to_wav(job.voice, wav)
         vs, ve, pauses, level = video.speech_layout(wav)
-        weights = [video.text_weight(s["matn"]) for s in job.script]
+        script = job.voice_script or job.script   # ovozda aynan qaysi gaplar o'qilgan
+        weights = [video.text_weight(s["matn"]) for s in script]
         segs = None
         if job.voice_anchors:
             segs = video.bounds_from_anchors(vs, ve, job.voice_anchors, weights, pauses)
@@ -872,7 +921,7 @@ async def render(job):
                 amp3 = os.path.join(job.dir, "voice_align.mp3")
                 await video.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", wav, "-c:a", "libmp3lame", "-b:a",
                                  "48k", amp3], timeout=300)
-                anchors = await gemini.align_voice(gem, HTTP, amp3, [s["matn"] for s in job.script])
+                anchors = await gemini.align_voice(gem, HTTP, amp3, [s["matn"] for s in script])
                 segs = video.bounds_from_anchors(vs, ve, anchors, weights, pauses)
                 log.info("ovoz moslash: %d/%d gap topildi", len(anchors), len(weights))
             except Exception as e:
@@ -880,16 +929,16 @@ async def render(job):
         if not segs:
             segs = video.sentence_bounds(vs, ve, pauses, weights)
         log.info("gaplar (ovoz): %s", [round(a, 1) for a, _ in segs])
-        log.info("oraliqlar (kino): %s", [(round(s["start"]), round(s["end"])) for s in job.script])
+        log.info("oraliqlar (kino): %s", [(round(s["start"]), round(s["end"])) for s in script])
         seg_durs = [b - a for a, b in segs]
         seg_durs[-1] += TAIL
         total = float(sum(seg_durs))
-        windows = [(s["start"], s["end"]) for s in job.script]
+        windows = [(s["start"], s["end"]) for s in script]
         shots = video.plan_shots(seg_durs, windows, job.duration, base_len=2.0 if total < 75 else 2.4)
         maxrate = video.video_maxrate(total, video_mb())
         has_cta = False  # oxirida «@bot / KOD» yozuvi yo'q (kod yoqilgan bo'lsa — butun video davomida pastda)
         cta = None
-        last = len(job.script) - 1
+        last = len(script) - 1
         vfiles, afiles, used = [], [], []
         kod = await code_overlay(job, st)   # kod videoga yoziladi: uslubi shu kino uchun tanlanadi
         await st.set("⏳ Navbat kutilmoqda…", force=True)
@@ -1397,7 +1446,7 @@ async def job_genre(job):
     job.genre_tried = True
     text = job.summary or " ".join(m.get("voqea", "") for m in (job.moments or [])[:60])
     if not text and job.script:
-        text = " ".join(s["matn"] for s in job.script)
+        text = " ".join(s["matn"] for s in job.script if not s.get("cta"))
     genres, mood = await music.detect_genre(gem, HTTP, job.title or job.name or "", text)
     if genres:
         job.genres, job.mood = genres, mood
@@ -1430,7 +1479,7 @@ async def ensure_music(job, text=None):
         song = music.find(lib, job.music_id) if job.music_id else None
         if song is None:
             genres, mood = await job_genre(job)
-            text = text or " ".join(s["matn"] for s in (job.script or []))
+            text = text or " ".join(s["matn"] for s in (job.script or []) if not s.get("cta"))
             song = await music.pick(gem, HTTP, lib, job.title or job.name or "", text, genres=genres, mood=mood)
             if not song:
                 job.music_why = "mos qo‘shiq topilmadi"
@@ -1614,6 +1663,7 @@ async def start_render(job):
         job.voice = await video.concat_voice(parts, os.path.join(job.dir, f"voice_all_{int(time.time())}.ogg"))
     job.square = None
     job.voice_anchors = None
+    job.voice_script = [dict(x) for x in job.script] if job.script else None
     job.busy = "render"  # darhol — ikkinchi ovoz kelsa, ikki marta yig'ilmasin
     job.task = asyncio.create_task(render(job))
 
@@ -1624,7 +1674,8 @@ async def tts_job(job):
     try:
         lib = await music.load(bot, job.chat_id, WORK_DIR)
         vid = lib.get("ovoz") or eleven.VOICES[0][1]
-        sentences = [s["matn"] for s in job.script]
+        snap = [dict(x) for x in job.script]
+        sentences = [s["matn"] for s in snap]
         path = os.path.join(job.dir, f"eleven_{int(time.time())}.mp3")
         alignment = await eleven.tts(HTTP, ELEVEN_KEY, vid, "\n\n".join(sentences), path)
         anchors = eleven.sentence_starts(sentences, alignment)
@@ -1636,6 +1687,7 @@ async def tts_job(job):
                      + (f". ElevenLabs krediti qoldi: {left:,}".replace(",", " ") if left is not None else ""), force=True)
         async with job.lock:
             job.voice, job.voice_parts, job.voice_anchors = path, [], anchors or None
+            job.voice_script = snap
             job.render_parts, job.expect_parts = None, 0
             job.square = None
             job.busy = "render"
@@ -1650,18 +1702,38 @@ async def tts_job(job):
         await st.set(f"❌ Ovoz yaratilmadi: {short_err(e)}", force=True)
 
 
+async def code_before_voice(job, st):
+    """Gemini o'qishidan oldin: kod hali yozilmagan bo'lsa — so'raydi va kutadi, toki ovozning oxirida «Kino kodi: …
+    Bot manzili profilda» aytilsin. «➡️ Kodsiz davom etish» bosilsa (yoki 30 daqiqa javob bo'lmasa) — kodsiz o'qiladi."""
+    if SPOKEN_END and ASK_CODE and not job.code and not job.code_skipped:
+        job.code_wait = True
+        try:
+            if job.asking != "name":   # nom so'ralayotgan bo'lsa — kod savoli undan keyin o'zi keladi
+                await ask_code(job)
+            await st.set("🔢 Avval kino kodini yozing — ovozning oxirida aytiladi. Kodsiz kerak bo‘lsa, "
+                         "«➡️ Kodsiz davom etish» ni bosing.", force=True)
+            await wait_for(lambda: job.code or job.code_skipped, CODE_WAIT_SEC)
+        finally:
+            job.code_wait = False
+        await st.set("🗣 Gemini matnni o‘qiyapti…", force=True)
+    update_spoken_end(job, keep_custom=True)
+
+
 async def gemini_tts_job(job):
     """Gemini (TTS) bilan hikoya matnini o'qitib, videoni yig'ishni boshlaydi. Sozlamalar — /ovozla dagi ovoz,
     ohang («Oddiy» bo'lsa — «Hikoyachi») va tezlik."""
     st = Status(job.chat_id, (await bot.send_message(job.chat_id, "🗣 Gemini matnni o‘qiyapti…")).message_id)
     try:
-        sentences = [s["matn"] for s in job.script]
+        await code_before_voice(job, st)
+        snap = [dict(x) for x in job.script]
+        sentences = [s["matn"] for s in snap]
         path = os.path.join(job.dir, f"gemini_{int(time.time())}.mp3")
         info = await ovozbot.narrate(job.chat_id, "\n\n".join(sentences), path, notify=st.soon, story=True)
         log.info("gemini ovoz: %s, %.0fs, %s", info["label"], info["dur"], info["model"])
         await st.set(f"✅ Ovoz tayyor: {esc(info['label'])}, {fmt_sec(info['dur'])}", force=True)
         async with job.lock:
             job.voice, job.voice_parts, job.voice_anchors = path, [], None
+            job.voice_script = snap
             job.render_parts, job.expect_parts = None, 0
             job.square = None
             job.busy = "render"
@@ -1841,8 +1913,9 @@ WELCOME = (
     "videoni o‘sha musiqa bilan qayta yig‘aman.\n"
     "🎵 Qo‘shiq (mp3) yuborsangiz, saqlab qo‘yaman va har videoga kino janriga mosini o‘zim tanlayman — "
     "bitta qo‘shiq ketma-ket videolarda takrorlanmaydi.\n"
-    "🤖 Ovozni o‘zingiz yozmasangiz, matn tagidagi «🗣 Gemini ovozida o‘qit» (yoki «ElevenLabs ovozida o‘qit», "
-    "/ovoz — diktor) tugmasini bosing.\n"
+    "🤖 Ovozni o‘zingiz yozmasangiz, matn tagidagi «🗣 Gemini ovozida o‘qit» tugmasini bosing.\n"
+    + ("🔢 Ovozli videoning oxirida kino kodi va «Bot manzili profilda» gapi aytiladi (oddiy videoda yo‘q).\n"
+       if SPOKEN_END and ASK_CODE else "") +
     "🗣 Matnni ovozga aylantirish: /ovozla — matn yuborasiz, Gemini o‘zbekcha o‘qib, mp3 qaytaradi (ovoz, ohang va "
     "tezlikni tanlaysiz).\n"
     "📖 Manga-video: /manga — manga sahifalarini yuborasiz, men panellarni qirqaman, Gemini har panelga "
@@ -1895,10 +1968,12 @@ async def cmd_code(m: Message, command: CommandObject):
     if not code:
         return await m.answer("Masalan: <code>/kod 125</code>")
     job.code, job.asking = code, (None if job.asking == "code" else job.asking)
+    extra = end_note(job, update_spoken_end(job))   # ovozli videoning oxirgi gapi (kod va bot manzili)
     asyncio.create_task(remember_job(job))
-    if not CODE_ENABLED:   # kod ovozda aytilmaydi (videoga yozilishi mumkin — CODE_ON_VIDEO)
+    if not CODE_ENABLED:   # kod videoga yozilishi mumkin (CODE_ON_VIDEO), ovozda — SPOKEN_END
         note = ("🎞 Tayyor videodagi yozuv o‘zgarmaydi — shu kinoning keyingi videolariga yangi kod yoziladi."
                 if CODE_ON_VIDEO and job.done_at and not job.code_wait else "")
+        note = (note + extra).strip()
         waiting = job.caption_wait or job.last_caption
         if waiting:
             await send_caption(job, *waiting)
@@ -1910,10 +1985,6 @@ async def cmd_code(m: Message, command: CommandObject):
             tail = "video tayyor bo‘lganda tavsifga qo‘yaman."
         return await m.answer(f"✅ {esc(line)} — {tail}" + (f"\n{note}" if note else ""))
     if job.script and spoken_end_text(job):
-        if job.script[-1].get("cta"):
-            job.script[-1]["matn"] = spoken_end_text(job)
-        else:
-            job.script.append(cta_item(job, spoken_end_text(job)))
         return await m.answer(f"✅ Kod: {esc(code)}\nOxirgi gap: <i>{esc(job.script[-1]['matn'])}</i>\n"
                               "Ovozni shu gap bilan o‘qib yuboring.")
     await m.answer(f"✅ Kod: {esc(code)}. Videoning pastida «{esc(code_label(job))}» deb yoziladi.")
@@ -2274,6 +2345,7 @@ async def on_text(m: Message):
         job.name, code = split_name_code(text)
         if code and not job.code:
             job.code = clean_code(code)
+            update_spoken_end(job)
         await ask_next(job)
         asyncio.create_task(remember_job(job))
         if not job.asking:
@@ -2285,22 +2357,26 @@ async def on_text(m: Message):
         job.code, job.asking = clean_code(text), None
         if job.code_asked:   # savolda ko'rsatilgan turga rozi
             job.kind, job.kind_manual = job.code_asked, True
+        extra = end_note(job, update_spoken_end(job))   # ovozli videoning oxirgi gapi (kod va bot manzili)
         asyncio.create_task(remember_job(job))
         if job.caption_wait:
-            return await send_caption(job, *job.caption_wait)
+            await send_caption(job, *job.caption_wait)
+            return await m.answer(extra.strip()) if extra else None
         line = CODE_LABEL[job.kind].format(kod=job.code)
         if CODE_VIDEO:
             tail = "videoga yozaman, yig‘ish davom etyapti." if job.code_wait else "videoga yozaman va tavsifga qo‘yaman."
         else:
             tail = "video tayyor bo‘lganda tavsifga qo‘yaman."
-        return await m.answer(f"✅ {esc(line)} — {tail}")
+        return await m.answer(f"✅ {esc(line)} — {tail}{extra}")
     if job.script and not job.busy:
         sentences = split_sentences(text)
         if len(sentences) < 2:
             return await m.answer("Matnni kamida 2 ta gap qilib yuboring.")
         job.script = remap_script(job, sentences)
+        end = update_spoken_end(job, keep_custom=True)   # yangi matnda kodli gap bo'lmasa — oxiriga qo'shiladi
         asyncio.create_task(remember_job(job))
-        return await m.answer("✅ Matn yangilandi. Endi shu matnni o‘qib, ovozli xabar yuboring 🎙")
+        return await m.answer("✅ Matn yangilandi. Endi shu matnni o‘qib, ovozli xabar yuboring 🎙"
+                              + (f"\n🎙 Oxiriga «{esc(end)}» gapi qo‘shildi — uni ham o‘qing." if end else ""))
     if not job.busy and not (job.task and not job.task.done()):
         return await m.answer("Yangi kino yuboring yoki video tagidagi tugmalardan foydalaning 🙂")
     await m.answer("⏳ Ishlayapman, biroz kuting…")
@@ -2362,8 +2438,8 @@ async def on_tts(c: CallbackQuery):
     job = JOBS.get(c.from_user.id)
     if not job or not allowed(c.from_user.id) or not job.script or not job.movie:
         return await bot.send_message(c.from_user.id, "Bu ish eskirgan. Kinoni qaytadan yuboring 🎬")
-    if not ELEVEN_KEY:
-        return await bot.send_message(job.chat_id, "ElevenLabs kaliti kiritilmagan.")
+    if not ELEVEN_KEY:   # eski xabardagi tugma bosildi (ElevenLabs o'chirilgan)
+        return await bot.send_message(job.chat_id, "🤖 ElevenLabs ovozi o‘chirilgan. Matn tagidagi «🗣 Gemini ovozida o‘qit» ni bosing yoki o‘zingiz o‘qib ovozli xabar yuboring 🎙")
     async with job.lock:
         if job.busy:
             return await bot.send_message(job.chat_id, "⏳ Hozir ishlayapman, biroz kuting…")
@@ -2391,7 +2467,7 @@ async def cmd_voice(m: Message):
     if not allowed(m.from_user.id):
         return
     if not ELEVEN_KEY:
-        return await m.answer("ElevenLabs hali ulanmagan.")
+        return await m.answer("🤖 ElevenLabs ovozi o‘chirilgan. Matn tagidagi «🗣 Gemini ovozida o‘qit» ni bosing yoki o‘zingiz o‘qib ovozli xabar yuboring 🎙")
     lib = await music.load(bot, m.chat.id, WORK_DIR)
     cur = lib.get("ovoz") or eleven.VOICES[0][1]
     lines = [f"{'✅' if v == cur else '▫️'} <b>{n}</b> — {d}" for n, v, d in eleven.VOICES]
@@ -2422,9 +2498,12 @@ async def on_kind(c: CallbackQuery):
     job.kind_manual = True
     other = {t.lower() for t in (BASE_TAGS if job.kind == "anime" else ANIME_TAGS).split()}
     job.tags = clean_tags([t for t in job.tags if t.lower() not in other], job)
+    end = update_spoken_end(job)   # ovozli videoning oxirgi gapi: «Kino kodi» ↔ «Anime kodi»
     asyncio.create_task(remember_job(job))
     await c.answer(f"Endi videoda «{code_label(job)}» deb yoziladi" if code_label(job)
                    else ("Anime" if job.kind == "anime" else "Kino"), show_alert=False)
+    if end and not job.voice:
+        await bot.send_message(job.chat_id, end_note(job, end).strip())
     if c.message and c.message.reply_markup:
         rows = [[(b.text, b.callback_data) for b in row] for row in c.message.reply_markup.inline_keyboard]
         rows = [[kind_button(job) if d == "kind" else (t, d) for t, d in row] for row in rows]
@@ -2451,10 +2530,13 @@ async def on_code_button(c: CallbackQuery):
             await send_caption(job, *job.caption_wait)
         return
     job.kind, job.kind_manual = ("kino" if job.kind == "anime" else "anime"), True
+    end = update_spoken_end(job)   # ovozli videoning oxirgi gapi: «Kino kodi» ↔ «Anime kodi»
     asyncio.create_task(remember_job(job))
     if job.code:   # kod yozib bo'lingan: tavsif yuborilgan bo'lsa, yangi tur bilan qayta yuboramiz
         if job.last_caption:
             await send_caption(job, *job.last_caption)
+        if end and not job.voice:
+            await bot.send_message(job.chat_id, end_note(job, end).strip())
         return
     text, markup = code_question(job)
     if c.message:
@@ -2750,7 +2832,7 @@ async def on_startup():
             BotCommand(command="janr", description="Qo‘shiq janrini to‘g‘rilash"),
             BotCommand(command="uzunlik", description="Video uzunligi (1–3 daqiqa)"),
             BotCommand(command="ovoz", description="ElevenLabs diktorini tanlash"),
-        ] if ASK_CODE or c.command != "kod"])
+        ] if (ASK_CODE or c.command != "kod") and (ELEVEN_KEY or c.command != "ovoz")])
     except Exception as e:
         log.warning("set_my_commands: %r", e)
     try:
