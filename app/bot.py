@@ -5,7 +5,7 @@ from html import escape
 
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import CommandObject, CommandStart, Command
-from aiogram.types import (InlineKeyboardButton, InlineKeyboardMarkup, Message,
+from aiogram.types import (BotCommand, InlineKeyboardButton, InlineKeyboardMarkup, MenuButtonWebApp, Message,
                            WebAppInfo)
 from sqlalchemy import func, select
 
@@ -33,7 +33,7 @@ def main_menu():
     return InlineKeyboardMarkup(inline_keyboard=[
         [_site_button("📖 Saytni ochish")],
         [InlineKeyboardButton(text="💰 Balansim", callback_data="balance"),
-         _url_button("🪙 Tanga sotib olish", "/tanga")],
+         _site_button("🪙 Tanga sotib olish", "/tanga")],
     ])
 
 
@@ -79,7 +79,7 @@ async def balance_cb(cb):
         user = upsert_user(db, cb.from_user)
         await cb.message.answer(f"💰 Balansingiz: <b>{user.balance} tanga</b>", parse_mode="HTML",
                                 reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                                    [_url_button("🪙 Tanga sotib olish", "/tanga")]]))
+                                    [_site_button("🪙 Tanga sotib olish", "/tanga")]]))
     await cb.answer()
 
 
@@ -208,7 +208,7 @@ async def notify_new_chapter(manga_id: int, manga_title: str, slug: str, number:
     with SessionLocal() as db:
         ids = list(db.scalars(select(User.tg_id).join(Bookmark, Bookmark.user_id == User.id)
                               .where(Bookmark.manga_id == manga_id, User.tg_id.is_not(None))))
-    kb = InlineKeyboardMarkup(inline_keyboard=[[_url_button("📖 O'qish", f"/oqish/{slug}/{number}")]])
+    kb = InlineKeyboardMarkup(inline_keyboard=[[_site_button("📖 O'qish", f"/oqish/{slug}/{number}")]])
     for tg in ids:
         try:
             await bot.send_message(tg, f"🔥 Yangi bob chiqdi!\n<b>{manga_title}</b> — Bob {number}",
@@ -229,6 +229,22 @@ def schedule(coro):
 _loop = None
 
 
+async def setup_menu():
+    """Bot chatidagi doimiy Mini App tugmasi va buyruqlar ro'yxati."""
+    try:
+        if config.SITE_URL.startswith("https://"):
+            await bot.set_chat_menu_button(
+                menu_button=MenuButtonWebApp(text="📖 Mangalar", web_app=WebAppInfo(url=config.SITE_URL + "/")))
+        await bot.set_my_commands([
+            BotCommand(command="start", description="Botni ishga tushirish"),
+            BotCommand(command="balans", description="Tanga balansim"),
+            BotCommand(command="id", description="Telegram ID raqamim"),
+        ])
+        log.info("Mini App tugmasi o'rnatildi")
+    except Exception as e:  # menyu o'rnatilmasa ham bot ishlayversin
+        log.warning("setup_menu: %s", e)
+
+
 async def run():
     global _loop
     _loop = asyncio.get_running_loop()
@@ -240,4 +256,5 @@ async def run():
     if not config.BOT_USERNAME:
         config.BOT_USERNAME = me.username
     log.info("Bot ishga tushdi: @%s", me.username)
+    await setup_menu()
     await dp.start_polling(bot, handle_signals=False)
