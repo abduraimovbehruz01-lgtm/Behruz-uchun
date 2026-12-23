@@ -218,6 +218,22 @@ async def notify_new_chapter(manga_id: int, manga_title: str, slug: str, number:
         await asyncio.sleep(0.05)
 
 
+async def notify_new_episode(manga_id: int, manga_title: str, slug: str, season: int, number: int):
+    if not bot:
+        return
+    with SessionLocal() as db:
+        ids = list(db.scalars(select(User.tg_id).join(Bookmark, Bookmark.user_id == User.id)
+                              .where(Bookmark.manga_id == manga_id, User.tg_id.is_not(None))))
+    kb = InlineKeyboardMarkup(inline_keyboard=[[_site_button("▶️ Tomosha qilish", f"/video/{slug}/{season}/{number}")]])
+    for tg in ids:
+        try:
+            await bot.send_message(tg, f"🎬 Yangi video!\n<b>{escape(manga_title)}</b> — {season}-fasl, {number}-qism",
+                                   parse_mode="HTML", reply_markup=kb)
+        except Exception as e:
+            log.info("new episode notify %s: %s", tg, e)
+        await asyncio.sleep(0.05)
+
+
 def schedule(coro):
     """Sinxron koddan bot vazifasini ishga tushirish."""
     if not bot or _loop is None:

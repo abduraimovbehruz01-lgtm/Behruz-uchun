@@ -1,0 +1,42 @@
+<section class="panel" id="videolar" style="display:flex;flex-direction:column;gap:14px">
+  <h2>🎬 Yangi video qism</h2>
+  {% if not can_upload %}<div class="notice">Video faylni telefondan yuklash uchun avval yopiq kanal ulanishi kerak (STORAGE_CHAT_ID). Hozircha YouTube havolasi bilan qo‘shsa bo‘ladi.</div>{% endif %}
+  <form id="epform" data-mid="{{ m.id }}" style="display:flex;flex-direction:column;gap:12px">
+    <div class="row">
+      <label>Fasl<input type="number" name="fasl" value="{{ next_season }}" min="1" required></label>
+      <label>Qism raqami<input type="number" name="qism" value="{{ next_ep }}" min="0" required></label>
+      <label>Narxi (tanga, 0 = bepul)<input type="number" name="narx" value="0" min="0" required></label>
+    </div>
+    <label>Qism nomi (ixtiyoriy)<input type="text" name="nom" maxlength="200"></label>
+    <label class="drop">Video fayl (MP4, MOV yoki WebM)
+      <input type="file" name="fayl" accept="video/mp4,video/quicktime,video/webm" {{ 'disabled' if not can_upload }} style="margin-top:10px">
+    </label>
+    <label>yoki YouTube / .mp4 havolasi<input type="url" name="havola" placeholder="https://youtu.be/…"></label>
+    <label class="chk"><input type="checkbox" name="xabar" checked>Saqlagan foydalanuvchilarga botda xabar yuborish</label>
+    <div class="prog hidden" id="epprog"><i></i></div>
+    <div class="notice hidden" id="epmsg" role="status"></div>
+    <button class="btn" style="align-self:flex-start">Videoni joylash</button>
+  </form>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2>Video qismlar ({{ eps|length }})</h2>{% if eps %}<a href="/video/{{ m.slug }}" target="_blank">Saytda ko‘rish →</a>{% endif %}</div>
+  {% if eps %}
+  <div class="tbl"><table>
+    <thead><tr><th>Qism</th><th>Turi</th><th>Narxi</th><th>Sana</th><th></th></tr></thead>
+    <tbody>
+    {% for e in eps %}
+    <tr>
+      <td><a href="/video/{{ m.slug }}/{{ e.season }}/{{ e.number }}" target="_blank">{{ e.season }}-fasl {{ e.number }}-qism</a>{% if e.title %} <span class="muted small">{{ e.title }}</span>{% endif %}</td>
+      <td class="small muted">{% if e.source == 'file' %}Fayl, {{ (e.size / 1048576)|round(1) }} MB{% elif e.source == 'youtube' %}YouTube{% else %}Havola{% endif %}</td>
+      <td><form method="post" action="/admin/qism/{{ e.id }}/narx" style="display:flex;gap:6px;align-items:center">
+        <label class="sr" for="e{{ e.id }}">Narx</label><input id="e{{ e.id }}" type="number" name="price" value="{{ e.price }}" min="0" style="width:80px;padding:6px 8px">
+        <button class="btn sm soft">Saqlash</button></form></td>
+      <td class="small muted">{{ e.created.strftime('%d.%m.%y') }}</td>
+      <td><form method="post" action="/admin/qism/{{ e.id }}/ochirish" onsubmit="return confirm('Bu qism o‘chirilsinmi?')"><button class="btn sm danger">O‘chirish</button></form></td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}<p class="muted" style="margin:0">Hali video yo‘q.</p>{% endif %}
+</section>

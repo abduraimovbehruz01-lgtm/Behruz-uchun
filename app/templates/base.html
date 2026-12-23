@@ -11,7 +11,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Unbounded:wght@600;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/static/style.css?v=1">
+<link rel="stylesheet" href="/static/style.css?v=2">
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 {% block head %}{% endblock %}
@@ -20,25 +20,26 @@
 {% block header %}
 <header class="top">
   <div class="wrap">
-    <a class="brand" href="/">Oʻzbekcha <span>Mangalar</span></a>
+    <a class="brand" href="/" aria-label="{{ site_name }}"><img class="bicon" src="/static/icon.svg" alt="" width="40" height="40"><b class="btext">Oʻzbekcha <span>Mangalar</span></b></a>
     <nav class="nav" aria-label="Asosiy menyu">
       {% set p = request.url.path %}
       <a href="/" class="{{ 'on' if p == '/' }}">Bosh sahifa</a>
       <a href="/katalog" class="{{ 'on' if p.startswith('/katalog') }}">Katalog</a>
-      <a href="/videolar" class="{{ 'on' if p.startswith('/videolar') }}">Videolar</a>
+      <a href="/video" class="{{ 'on' if p.startswith('/video') }}">Videolar</a>
       <a href="/saqlanganlar" class="{{ 'on' if p.startswith('/saqlanganlar') }}">Saqlanganlar</a>
       <a href="/tanga" class="{{ 'on' if p.startswith('/tanga') }}">Tanga</a>
       {% if user and user.is_admin %}<a href="/admin">Admin</a>{% endif %}
     </nav>
     <div class="right">
-      <form class="search" action="/katalog" role="search">
+      <form class="search" action="{{ '/video' if p.startswith('/video') else '/katalog' }}" role="search">
         <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
         <label class="sr" for="q">Qidirish</label>
         <input id="q" name="q" type="search" placeholder="Qidirish…" value="{{ q or '' }}">
       </form>
       {% if user %}
         <a class="coinpill" href="/tanga" title="Balans"><span class="coin"></span>{{ user.balance }}</a>
-        <a class="btn ghost sm" href="/chiqish">Chiqish</a>
+        {% if user.is_admin %}<a class="btn soft sm onlym" href="/admin">Admin</a>{% endif %}
+        <a class="btn ghost sm onlyd" href="/chiqish">Chiqish</a>
       {% else %}
         <a class="btn" href="/kirish?keyin={{ request.url.path }}">Kirish</a>
       {% endif %}
@@ -52,12 +53,22 @@
   <div class="wrap">
     <p style="margin:0;max-width:560px">Sevimli asarlaringiz endi oʻzbek tilida! Manga, manhva, manhua va komikslarni oʻzbek tilida oʻqing va tomosha qiling.</p>
     <div class="links">
-      <a href="/">Bosh sahifa</a><a href="/katalog">Katalog</a><a href="/videolar">Videolar</a><a href="/tanga">Tanga sotib olish</a>
+      <a href="/">Bosh sahifa</a><a href="/katalog">Katalog</a><a href="/video">Videolar</a><a href="/tanga">Tanga sotib olish</a>
       {% if bot_username %}<a href="https://t.me/{{ bot_username }}">Telegram bot</a>{% endif %}
+      {% if user %}<a href="/chiqish">Chiqish</a>{% endif %}
     </div>
     <span>© 2026 {{ site_name }}. Barcha huquqlar himoyalangan.</span>
   </div>
 </footer>
+{% set p = request.url.path %}{% set v = p.startswith('/video') %}
+<nav class="dock" aria-label="Pastki menyu">
+  {% if v %}<a href="/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6C10 4.500 7 4 3 4.500v14c4-.5 7 0 9 1.500 2-1.500 5-2 9-1.500v-14C17 4 14 4.500 12 6zM12 6v14"/></svg>Mangalar</a>
+  {% else %}<a href="/video"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9.500v5l4.500-2.500z" fill="currentColor"/></svg>Videolar</a>{% endif %}
+  <a href="{{ '/video?barchasi=1' if v else '/katalog' }}" class="{{ 'on' if p == '/katalog' }}"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6.500" height="6.500" rx="1.500"/><rect x="13.500" y="4" width="6.500" height="6.500" rx="1.500"/><rect x="4" y="13.500" width="6.500" height="6.500" rx="1.500"/><rect x="13.500" y="13.500" width="6.500" height="6.500" rx="1.500"/></svg>Katalog</a>
+  <a class="mid" href="{{ '/video' if v else '/' }}" aria-label="{{ 'Video bosh sahifa' if v else 'Bosh sahifa' }}"><img src="/static/icon.svg" alt="" width="58" height="58"></a>
+  <a href="/saqlanganlar" class="{{ 'on' if p == '/saqlanganlar' }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12v16l-6-4.500L6 20z"/></svg>Saqlangan</a>
+  <a href="/tanga" class="{{ 'on' if p.startswith('/tanga') }}"><span class="coin"></span>Tanga</a>
+</nav>
 {% endblock %}
 <script>
 // Telegram Mini App ichida ochilsa — avtomatik kirish

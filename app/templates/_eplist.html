@@ -1,0 +1,11 @@
+{% for season, list in eps|groupby('season') %}
+<div class="season"><h3>{{ season }}-fasl</h3>
+<div class="epgrid">
+  {% for e in list %}{% set lock = e.price and e.id not in owned %}
+  <a class="ep{{ ' on' if ep is defined and ep.id == e.id }}" href="/video/{{ m.slug }}/{{ e.season }}/{{ e.number }}"{% if ep is defined and ep.id == e.id %} aria-current="true"{% endif %}>
+    <span class="cover">{% if m.cover %}<img src="{{ media_url(m.cover) }}" alt="" loading="lazy">{% endif %}
+      {% if lock %}<span class="lk" aria-label="Qulflangan"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M7 10V8a5 5 0 0 1 10 0v2h1a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2zm2.500 0h5V8a2.500 2.500 0 0 0-5 0z"/></svg></span>{% endif %}</span>
+    <span class="en">{{ e.number }}-qism{% if lock %} <span class="pr"><span class="coin"></span>{{ e.price }}</span>{% endif %}</span>
+  </a>{% endfor %}
+</div></div>
+{% endfor %}

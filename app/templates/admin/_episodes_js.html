@@ -1,0 +1,41 @@
+<script>
+(function(){
+  var f = document.getElementById('epform'), btn = f.querySelector('button'), bar = document.getElementById('epprog'),
+      msg = document.getElementById('epmsg'), CH = 10 * 1024 * 1024, busy = false;
+  addEventListener('beforeunload', function(e){ if (busy) e.preventDefault(); });
+  function say(t){ msg.textContent = t; msg.classList.remove('hidden'); }
+  function part(blob, done, total){
+    return new Promise(function(ok, no){
+      var x = new XMLHttpRequest(), d = new FormData(); d.append('bolak', blob, 'b.bin');
+      x.open('POST', '/admin/video/bolak'); x.timeout = 600000;
+      x.upload.onprogress = function(e){ var p = Math.min(99, Math.round((done + Math.min(e.loaded, blob.size)) / total * 100));
+        bar.firstElementChild.style.width = p + '%'; btn.textContent = 'Yuklanmoqda… ' + p + '%'; };
+      x.onload = function(){ var j = {}; try { j = JSON.parse(x.responseText); } catch(e){} j.ok ? ok(j) : no(new Error(j.xato || 'Server xatosi ' + x.status)); };
+      x.onerror = x.ontimeout = function(){ no(new Error('Internet uzildi')); };
+      x.send(d);
+    });
+  }
+  async function retry(blob, done, total){
+    for (var i = 0; ; i++) try { return await part(blob, done, total); }
+      catch(e){ if (i >= 3) throw e; await new Promise(function(r){ setTimeout(r, 2000 * (i + 1)); }); }
+  }
+  f.addEventListener('submit', async function(ev){
+    ev.preventDefault(); if (busy) return;
+    var file = f.fayl.files[0], parts = [];
+    if (!file && !f.havola.value.trim()) return say('Video fayl tanlang yoki havola kiriting');
+    busy = true; btn.disabled = true; msg.classList.add('hidden');
+    try {
+      if (file){
+        bar.classList.remove('hidden');
+        for (var p = 0; p < file.size; p += CH){ var r = await retry(file.slice(p, p + CH), p, file.size); parts.push({ref: r.ref, size: r.size}); }
+      }
+      btn.textContent = 'Saqlanmoqda…';
+      var res = await fetch('/admin/asar/' + f.dataset.mid + '/qism', {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({fasl: f.fasl.value, qism: f.qism.value, narx: f.narx.value, nom: f.nom.value, havola: f.havola.value,
+          xabar: f.xabar.checked, bolaklar: parts, tur: file ? file.type : ''})});
+      var j = await res.json(); if (!j.ok) throw new Error(j.xato);
+      busy = false; location.hash = 'videolar'; location.reload();
+    } catch(e){ say(e.message); busy = false; btn.disabled = false; btn.textContent = 'Videoni joylash'; }
+  });
+})();
+</script>

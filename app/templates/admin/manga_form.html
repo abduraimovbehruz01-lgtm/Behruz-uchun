@@ -7,7 +7,7 @@
 
 {% if m %}
 <section class="panel" style="display:flex;flex-direction:column;gap:14px">
-  <h2>Yangi bob yuklash</h2>
+  <h2>📖 Yangi bob yuklash</h2>
   <form method="post" action="/admin/asar/{{ m.id }}/bob" enctype="multipart/form-data" style="display:flex;flex-direction:column;gap:12px" id="upform">
     <div class="row">
       <label>Bob raqami<input type="number" name="number" value="{{ next_num }}" min="0" required></label>
@@ -45,6 +45,8 @@
 </section>
 {% endif %}
 
+{% if m %}{% include "admin/_episodes.html" %}{% endif %}
+
 <section class="panel">
   <h2 style="margin-bottom:14px">Asar ma’lumotlari</h2>
   <form method="post" action="/admin/asar/saqlash" enctype="multipart/form-data" style="display:flex;flex-direction:column;gap:14px">
@@ -58,7 +60,6 @@
       <div class="genres">{% for g in genres %}<label><input type="checkbox" name="genres" value="{{ g }}" {{ 'checked' if m and g in m.genre_list }}>{{ g }}</label>{% endfor %}</div>
     </fieldset>
     <label>Tavsif<textarea name="description" rows="5">{{ m.description if m else '' }}</textarea></label>
-    <label>Video havolasi (YouTube, ixtiyoriy)<input type="url" name="video_url" value="{{ m.video_url if m else '' }}" placeholder="https://youtube.com/…"></label>
     <label>Muqova rasmi {% if m and m.cover %}(yangisini tanlasangiz almashadi){% endif %}<input type="file" name="cover" accept="image/*"></label>
     <label class="chk"><input type="checkbox" name="featured" value="1" {{ 'checked' if m and m.featured }}>Bosh sahifa karuselida ko‘rsatish</label>
     <label class="chk"><input type="checkbox" name="pick" value="1" {{ 'checked' if m and m.pick }}>«Oʻzbekcha Mangalar tanlovi» blokida ko‘rsatish</label>
@@ -72,6 +73,7 @@
 {% endif %}
 {% endblock %}
 {% block scripts %}
+{% if m %}{% include "admin/_episodes_js.html" %}{% endif %}
 <script>
 var f = document.getElementById('upform');
 if (f) f.addEventListener('submit', function(){ var b = document.getElementById('upbtn'); b.disabled = true; b.textContent = 'Yuklanmoqda… kuting'; });

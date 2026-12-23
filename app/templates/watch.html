@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}{{ m.title }} — {{ ep.season }}-fasl {{ ep.number }}-qism o‘zbekcha | {{ site_name }}{% endblock %}
+{% block body %}
+<main class="wrap watch">
+  <a href="/video/{{ m.slug }}">← {{ m.title }}</a>
+  {% if unlocked %}
+  <div class="player">
+    {% if ep.source == 'youtube' %}<iframe src="https://www.youtube.com/embed/{{ ep.url }}?rel=0&playsinline=1" title="{{ m.title }} {{ ep.number }}-qism" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>
+    {% else %}<video id="v" controls playsinline preload="metadata" controlslist="nodownload" src="{{ ep.url if ep.source == 'link' else '/video-fayl/' ~ ep.id }}"></video>{% endif %}
+  </div>
+  <p class="notice hidden" id="verr">Video ochilmadi. Internetni tekshirib, sahifani yangilang.</p>
+  {% else %}
+  <div class="lockcard" style="margin:0 auto;width:100%">
+    <span class="eyebrow">🔒 Bu qism qulflangan</span>
+    <h2 style="font-size:24px">{{ ep.number }}-qismni {{ ep.price }} tanga bilan oching</h2>
+    {% if user %}<p class="sub" style="margin:0">Balansingiz: <b>{{ user.balance }} tanga</b>. Ochilgan qism hisobingizda doimiy qoladi.</p>
+    <div class="actions">{% if user.balance >= ep.price %}<form method="post" action="/video/{{ m.slug }}/{{ ep.season }}/{{ ep.number }}/ochish"><button class="btn big">{{ ep.price }} tanga bilan ochish</button></form>{% endif %}
+      <a class="btn big {{ 'ghost' if user.balance >= ep.price }}" href="/tanga">Tanga sotib olish</a></div>
+    {% else %}<p class="sub" style="margin:0">Qismni ochish uchun avval kiring.</p><a class="btn big" style="align-self:flex-start" href="/kirish?keyin=/video/{{ m.slug }}/{{ ep.season }}/{{ ep.number }}">Telegram orqali kirish</a>{% endif %}
+  </div>
+  {% endif %}
+  <div class="wbar"><h1>{{ ep.season }}-fasl, {{ ep.number }}-qism{% if ep.title %} <span class="muted">· {{ ep.title }}</span>{% endif %}</h1>
+    <div class="actions">{% if prev %}<a class="btn ghost" href="/video/{{ m.slug }}/{{ prev.season }}/{{ prev.number }}">← Oldingi</a>{% endif %}
+    {% if nxt %}<a class="btn" href="/video/{{ m.slug }}/{{ nxt.season }}/{{ nxt.number }}">Keyingi →</a>{% endif %}</div></div>
+  {% include "_eplist.html" %}
+</main>
+{% endblock %}
+{% block scripts %}
+<script>
+(function(){
+  var v = document.getElementById('v'); if (!v) return;
+  var key = 'vpos:{{ ep.id }}', t = 0;
+  v.addEventListener('loadedmetadata', function(){ try { var p = +localStorage.getItem(key); if (p > 5 && p < v.duration - 15) v.currentTime = p; } catch(e){} });
+  v.addEventListener('timeupdate', function(){ if (Date.now() - t < 4000) return; t = Date.now(); try { localStorage.setItem(key, v.currentTime); } catch(e){} });
+  v.addEventListener('ended', function(){ try { localStorage.removeItem(key); } catch(e){} });
+  v.addEventListener('error', function(){ document.getElementById('verr').classList.remove('hidden'); });
+})();
+</script>
+{% endblock %}

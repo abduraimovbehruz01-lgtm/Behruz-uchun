@@ -22,14 +22,14 @@
   {% if popular %}
   <section class="panel">
     <div class="panel-head"><h2>Mashhur asarlar</h2><a class="btn sm" href="/katalog?tartib=mashhur">Barchasi</a></div>
-    <div class="grid">{% for m in popular %}{{ mcard(m) }}{% endfor %}</div>
+    <div class="grid rowx">{% for m in popular %}{{ mcard(m) }}{% endfor %}</div>
   </section>
   {% endif %}
 
   {% if videos %}
   <section class="panel">
-    <div class="panel-head"><h2>Mashhur videolar</h2><a class="btn sm" href="/videolar">Barchasi</a></div>
-    <div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(200px,1fr))">{% for m in videos %}{{ mcard(m, True) }}{% endfor %}</div>
+    <div class="panel-head"><h2>Mashhur videolar</h2><a class="btn sm" href="/video">Barchasi</a></div>
+    <div class="grid rowx">{% for m in videos %}{{ mcard(m, True) }}{% endfor %}</div>
   </section>
   {% endif %}
 
@@ -45,7 +45,7 @@
             {% for c in last[m.id] %}
             <a class="chrow" href="/oqish/{{ m.slug }}/{{ c.number }}"><span>Bob {{ c.number }}{% if c.price %} 🔒{% endif %}</span><span class="muted">{{ ago(c.created) }}</span></a>
             {% endfor %}
-            {% if m.video_url %}<a class="small" href="{{ m.video_url }}" target="_blank" rel="noopener" style="font-weight:600">▶ Videoni tomosha qilish</a>{% endif %}
+            {% if m.ep_count %}<a class="vlink" href="/video/{{ m.slug }}">▶ Videoni tomosha qilish</a>{% endif %}
           </div>
         </div>
         {% endfor %}

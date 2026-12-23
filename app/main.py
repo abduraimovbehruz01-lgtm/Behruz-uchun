@@ -170,8 +170,7 @@ def home(request: Request, sahifa: int = 1):
             hero += [m for m in db.scalars(select(Manga).order_by(Manga.views.desc()).limit(9)) if m not in hero]
         hero = decorate(db, hero[:9])
         popular = top_by_views(db, 0, 12)
-        videos = decorate(db, list(db.scalars(select(Manga).where(Manga.video_url != "")
-                                              .order_by(Manga.views.desc()).limit(10))))
+        videos = video.top(db, 0, 10)
         per = 10
         total = db.scalar(select(func.count()).select_from(Manga).where(Manga.chapters.any())) or 0
         pages = max(1, (total + per - 1) // per)
@@ -182,6 +181,7 @@ def home(request: Request, sahifa: int = 1):
         for m in updated:
             last[m.id] = list(db.scalars(select(Chapter).where(Chapter.manga_id == m.id)
                                          .order_by(Chapter.number.desc()).limit(3)))
+        video.decorate_video(db, updated)
         ranks = {"haftalik": top_by_views(db, 7), "oylik": top_by_views(db, 30), "hammasi": top_by_views(db, 0)}
         pick = db.scalar(select(Manga).where(Manga.pick).order_by(Manga.updated.desc()))
         return render(request, "home.html", db, hero=hero, popular=popular, videos=videos, updated=updated,
@@ -203,14 +203,6 @@ def catalog(request: Request, q: str = "", janr: str = "", tur: str = "", tartib
         items = decorate(db, list(db.scalars(st.limit(200))))
         return render(request, "catalog.html", db, items=items, q=q, janr=janr, tur=tur, tartib=tartib,
                       genres=GENRES, kinds=KINDS)
-
-
-@app.get("/videolar", response_class=HTMLResponse)
-def videos(request: Request):
-    with SessionLocal() as db:
-        items = decorate(db, list(db.scalars(select(Manga).where(Manga.video_url != "")
-                                             .order_by(Manga.updated.desc()))))
-        return render(request, "videos.html", db, items=items)
 
 
 @app.get("/saqlanganlar", response_class=HTMLResponse)
@@ -238,6 +230,7 @@ def manga_page(request: Request, slug: str, tartib: str = "eski"):
             raise HTTPException(404, "Asar topilmadi")
         user = get_user(request, db)
         decorate(db, [m])
+        video.decorate_video(db, [m])
         chapters = sorted(m.chapters, key=lambda c: c.number, reverse=(tartib == "yangi"))
         owned = owned_ids(db, user, m.id)
         saved = bool(user and db.scalar(select(Bookmark).where(Bookmark.user_id == user.id,
@@ -259,7 +252,7 @@ def manga_page(request: Request, slug: str, tartib: str = "eski"):
 
 
 @app.post("/manga/{slug}/saqlash")
-def toggle_save(request: Request, slug: str):
+def toggle_save(request: Request, slug: str, qaytish: str = ""):
     with SessionLocal() as db:
         u = need_login(request, db)
         m = db.scalar(select(Manga).where(Manga.slug == slug))
@@ -271,7 +264,7 @@ def toggle_save(request: Request, slug: str):
         else:
             db.add(Bookmark(user_id=u.id, manga_id=m.id))
         db.commit()
-    return RedirectResponse(f"/manga/{slug}", 303)
+    return RedirectResponse(f"/{'video' if qaytish == 'video' else 'manga'}/{slug}", 303)
 
 
 @app.post("/manga/{slug}/baho")
@@ -291,7 +284,7 @@ def rate(request: Request, slug: str, baho: int = Form(...)):
 
 
 @app.post("/manga/{slug}/izoh")
-def comment(request: Request, slug: str, matn: str = Form(...)):
+def comment(request: Request, slug: str, matn: str = Form(...), qaytish: str = ""):
     with SessionLocal() as db:
         u = need_login(request, db)
         m = db.scalar(select(Manga).where(Manga.slug == slug))
@@ -299,7 +292,7 @@ def comment(request: Request, slug: str, matn: str = Form(...)):
         if m and matn:
             db.add(Comment(manga_id=m.id, user_id=u.id, text=matn))
             db.commit()
-    return RedirectResponse(f"/manga/{slug}#izohlar", 303)
+    return RedirectResponse(f"/{'video' if qaytish == 'video' else 'manga'}/{slug}#izohlar", 303)
 
 
 @app.post("/izoh/{cid}/ochirish")
@@ -326,7 +319,7 @@ def reader(request: Request, slug: str, number: int):
             raise HTTPException(404, "Bob topilmadi")
         user = get_user(request, db)
         owned = owned_ids(db, user, m.id)
-        unlocked = ch.price == 0 or ch.id in owned
+        unlocked = ch.price == 0 or ch.id in owned or bool(user and user.is_admin)
         prev = db.scalar(select(Chapter).where(Chapter.manga_id == m.id, Chapter.number < number)
                          .order_by(Chapter.number.desc()))
         nxt = db.scalar(select(Chapter).where(Chapter.manga_id == m.id, Chapter.number > number)
@@ -562,7 +555,7 @@ def robots():
 def sitemap():
     with SessionLocal() as db:
         slugs = list(db.scalars(select(Manga.slug)))
-    urls = [f"{config.SITE_URL}/", f"{config.SITE_URL}/katalog"] + [f"{config.SITE_URL}/manga/{s}" for s in slugs]
+    urls = [f"{config.SITE_URL}/", f"{config.SITE_URL}/katalog"] + [f"{config.SITE_URL}/video"] + [f"{config.SITE_URL}/manga/{s}" for s in slugs]
     body = '<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' + \
         "".join(f"<url><loc>{u}</loc></url>" for u in urls) + "</urlset>"
     return Response(body, media_type="application/xml")
@@ -624,7 +617,7 @@ async def _read_upload(f: UploadFile | None):
 @app.post("/admin/asar/saqlash")
 async def admin_manga_save(request: Request, mid: int = Form(0), title: str = Form(...), kind: str = Form("Manhva"),
                            status: str = Form("Davom etmoqda"), genres: list[str] = Form([]),
-                           description: str = Form(""), video_url: str = Form(""), featured: str = Form(""),
+                           description: str = Form(""), featured: str = Form(""),
                            pick: str = Form(""), cover: UploadFile | None = File(None)):
     cover_data = await _read_upload(cover)
     cover_ref = await asyncio.to_thread(storage.save, cover_data, cover.filename) if cover_data else None
@@ -643,7 +636,6 @@ async def admin_manga_save(request: Request, mid: int = Form(0), title: str = Fo
         m.status = status
         m.genres = ", ".join(g for g in genres if g in GENRES)
         m.description = description.strip()
-        m.video_url = video_url.strip()
         m.featured = bool(featured)
         m.pick = bool(pick)
         if cover_ref:
@@ -665,7 +657,7 @@ def admin_manga_edit(request: Request, mid: int, xato: str = "", ok: str = ""):
                                  .where(Chapter.manga_id == m.id).group_by(Page.chapter_id)).all())
         next_num = (max((c.number for c in m.chapters), default=0)) + 1
         return render(request, "admin/manga_form.html", db, user=u, m=m, kinds=KINDS, genres=GENRES,
-                      chapters=chapters, counts=counts, next_num=next_num, xato=xato, ok=ok, tab="mangas")
+                      chapters=chapters, counts=counts, next_num=next_num, **video.admin_ctx(db, m), xato=xato, ok=ok, tab="mangas")
 
 
 @app.post("/admin/asar/{mid}/ochirish")
@@ -844,3 +836,8 @@ async def forbidden(request: Request, exc):
         r = render(request, "error.html", db, code=403, text="Bu sahifaga kirish huquqingiz yo'q")
         r.status_code = 403
         return r
+
+
+from . import video  # noqa: E402  (yuqoridagi yordamchilardan foydalanadi)
+
+app.include_router(video.router)

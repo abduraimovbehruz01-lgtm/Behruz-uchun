@@ -7,6 +7,7 @@ Ikki usul:
 """
 import hashlib
 import os
+import threading
 import time
 from collections import OrderedDict
 
@@ -34,15 +35,21 @@ def use_telegram():
     return bool(config.BOT_TOKEN and config.STORAGE_CHAT_ID)
 
 
-def save(data: bytes, filename: str) -> str:
-    """Rasmni saqlaydi va uning havola-kodini (ref) qaytaradi."""
-    ext = _ext(filename)
+def save(data: bytes, filename: str, ext: str = "") -> str:
+    """Rasm yoki video bo'lagini saqlaydi va uning havola-kodini (ref) qaytaradi."""
+    ext = ext or _ext(filename)
     if use_telegram():
         files = {"document": (f"img{ext}", data)}
-        r = httpx.post(f"{API}/sendDocument", data={"chat_id": config.STORAGE_CHAT_ID,
-                                                    "disable_notification": "true"},
-                       files=files, timeout=120)
-        j = r.json()
+        for _ in range(6):
+            r = httpx.post(f"{API}/sendDocument", data={"chat_id": config.STORAGE_CHAT_ID,
+                                                        "disable_notification": "true",
+                                                        "disable_content_type_detection": "true"},
+                           files=files, timeout=180)
+            j = r.json()
+            wait = (j.get("parameters") or {}).get("retry_after")
+            if not wait:
+                break
+            time.sleep(min(int(wait) + 1, 60))  # Telegram "sekinroq" desa kutamiz
         if not j.get("ok"):
             raise RuntimeError(f"Telegram rasmni qabul qilmadi: {j.get('description')}")
         doc = j["result"].get("document") or {}
@@ -85,10 +92,15 @@ def load(ref: str):
         r = httpx.get(f"{API}/getFile", params={"file_id": file_id}, timeout=30).json()
         if not r.get("ok"):
             return None
-        data = httpx.get(f"{FILE_API}/{r['result']['file_path']}", timeout=60).content
+        got = httpx.get(f"{FILE_API}/{r['result']['file_path']}", timeout=60)
+        if got.status_code != 200:
+            return None
+        data = got.content
         try:
-            with open(cpath, "wb") as f:
+            tmp = f"{cpath}.{threading.get_ident()}.tmp"
+            with open(tmp, "wb") as f:
                 f.write(data)
+            os.replace(tmp, cpath)
             _trim_cache()
         except OSError:
             pass
@@ -108,7 +120,12 @@ def _trim_cache(max_bytes=1_500_000_000):
     total = 0
     for n in os.listdir(CACHE_DIR):
         p = os.path.join(CACHE_DIR, n)
-        st = os.stat(p)
+        if n.endswith(".tmp"):
+            continue
+        try:
+            st = os.stat(p)
+        except OSError:
+            continue
         files.append((st.st_atime, st.st_size, p))
         total += st.st_size
     files.sort()

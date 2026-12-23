@@ -116,6 +116,60 @@ class Bookmark(Base):
     created: Mapped[datetime] = mapped_column(DateTime, default=now)
 
 
+class Episode(Base):
+    """Asar videosining bitta qismi: YouTube, to'g'ridan-to'g'ri havola yoki yuklangan fayl."""
+    __tablename__ = "episodes"
+    __table_args__ = (UniqueConstraint("manga_id", "season", "number"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    manga_id: Mapped[int] = mapped_column(ForeignKey("mangas.id", ondelete="CASCADE"), index=True)
+    season: Mapped[int] = mapped_column(Integer, default=1)
+    number: Mapped[int] = mapped_column(Integer)
+    title: Mapped[str] = mapped_column(String(200), default="")
+    price: Mapped[int] = mapped_column(Integer, default=0)
+    source: Mapped[str] = mapped_column(String(10))  # youtube / link / file
+    url: Mapped[str] = mapped_column(String(500), default="")  # youtube: video ID; link: manzil
+    mime: Mapped[str] = mapped_column(String(40), default="video/mp4")
+    size: Mapped[int] = mapped_column(BigInteger, default=0)
+    created: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+    parts: Mapped[list["EpisodePart"]] = relationship(cascade="all, delete-orphan", passive_deletes=True,
+                                                      order_by="EpisodePart.idx")
+
+
+class EpisodePart(Base):
+    __tablename__ = "episode_parts"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    episode_id: Mapped[int] = mapped_column(ForeignKey("episodes.id", ondelete="CASCADE"), index=True)
+    idx: Mapped[int] = mapped_column(Integer)
+    ref: Mapped[str] = mapped_column(String(300))
+    size: Mapped[int] = mapped_column(Integer)
+
+
+class EpisodePurchase(Base):
+    __tablename__ = "episode_purchases"
+    __table_args__ = (UniqueConstraint("user_id", "episode_id"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    episode_id: Mapped[int] = mapped_column(ForeignKey("episodes.id", ondelete="CASCADE"))
+    price: Mapped[int] = mapped_column(Integer, default=0)
+    created: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class EpisodeView(Base):
+    __tablename__ = "episode_views"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    manga_id: Mapped[int] = mapped_column(ForeignKey("mangas.id", ondelete="CASCADE"), index=True)
+    created: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+
+
+class VideoLike(Base):
+    __tablename__ = "video_likes"
+    __table_args__ = (UniqueConstraint("user_id", "manga_id"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    manga_id: Mapped[int] = mapped_column(ForeignKey("mangas.id", ondelete="CASCADE"), index=True)
+    value: Mapped[int] = mapped_column(Integer)  # 1 yoqdi, -1 yoqmadi
+
+
 class Rating(Base):
     __tablename__ = "ratings"
     __table_args__ = (UniqueConstraint("user_id", "manga_id"),)

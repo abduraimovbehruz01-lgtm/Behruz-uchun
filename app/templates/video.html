@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% from "macros.html" import mcard with context %}
+{% block title %}{{ m.title }} — {{ eps|length }} qism o‘zbekcha tomosha qilish | {{ site_name }}{% endblock %}
+{% block desc %}«{{ m.title }}» videosini o‘zbek tilida tomosha qiling. {{ m.description[:120] }}{% endblock %}
+{% block body %}
+<section class="vhead">
+  {% if m.cover %}<img class="bg" src="{{ media_url(m.cover) }}" alt="">{% endif %}
+  <div class="wrap">
+    <div class="cover">{% if m.cover %}<img src="{{ media_url(m.cover) }}" alt="{{ m.title }} muqovasi">{% else %}<div class="ph">{{ m.title }}</div>{% endif %}</div>
+    <div><h1>{{ m.title }}</h1><p class="sub">Tili: O‘zbek · {{ eps|length }} qism{% if m.genres %}<br>{{ m.genres }}{% endif %}</p></div>
+  </div>
+</section>
+<main class="wrap" style="gap:22px">
+  <div class="vstats">
+    <form method="post" action="/video/{{ m.slug }}/yoqdi/1"><button class="{{ 'on' if mine == 1 }}" aria-label="Yoqdi">👍<b>{{ likes.get(1, 0) }}</b></button></form>
+    <form method="post" action="/video/{{ m.slug }}/yoqdi/0"><button class="{{ 'on' if mine == -1 }}" aria-label="Yoqmadi">👎<b>{{ likes.get(-1, 0) }}</b></button></form>
+    <div>Reyting<b>★ {{ m.rating or '—' }}</b></div>
+    <div>Ko‘rishlar<b>{{ views }}</b></div>
+    <form method="post" action="/manga/{{ m.slug }}/saqlash?qaytish=video"><button class="{{ 'on' if saved }}">{{ 'Saqlangan' if saved else 'Saqlash' }}<b>{{ '✓' if saved else '+' }}</b></button></form>
+    <div><button type="button" id="share">Ulashish<b>↗</b></button></div>
+  </div>
+  {% if eps %}<a class="btn big" href="/video/{{ m.slug }}/{{ eps[0].season }}/{{ eps[0].number }}">▶ TOMOSHA QILISH</a>{% endif %}
+  {% if m.description %}<section><h2 style="margin-bottom:8px">Video haqida qisqacha</h2><p class="desc" style="margin:0">{{ m.description }}</p></section>{% endif %}
+  {% if m.chapter_count %}<a class="readbar" href="/manga/{{ m.slug }}">{% if m.cover %}<img src="{{ media_url(m.cover) }}" alt="">{% endif %}<b>Mangasini o‘qish</b><span>{{ m.chapter_count }} bob →</span></a>{% endif %}
+  <section id="qismlar">{% if eps %}{% include "_eplist.html" %}{% else %}<p class="sub">Qismlar tez orada qo‘shiladi.</p>{% endif %}</section>
+  {% if similar %}<section class="panel"><div class="panel-head"><h2>O‘xshash videolar</h2></div><div class="grid rowx">{% for s in similar %}{{ mcard(s, True) }}{% endfor %}</div></section>{% endif %}
+  <section id="izohlar" style="display:flex;flex-direction:column;gap:14px;max-width:800px">
+    <h2>Izohlar ({{ comments|length }})</h2>
+    {% if user %}<form method="post" action="/manga/{{ m.slug }}/izoh?qaytish=video" style="display:flex;flex-direction:column;gap:10px">
+      <label>Izohingiz<textarea name="matn" maxlength="2000" required placeholder="Fikringizni yozing…"></textarea></label>
+      <button class="btn" style="align-self:flex-start">Yuborish</button></form>
+    {% else %}<p class="sub">Izoh yozish uchun <a href="/kirish?keyin=/video/{{ m.slug }}">kiring</a>.</p>{% endif %}
+    {% for c in comments %}<div class="cmt"><div class="ava">{{ (c.user.display or '?')[:1] }}</div><div style="flex:1;min-width:0"><b class="small">{{ c.user.display }}</b> <span class="small muted">· {{ ago(c.created) }}</span><p style="margin:4px 0 0;white-space:pre-line" class="sub">{{ c.text }}</p></div></div>{% endfor %}
+  </section>
+</main>
+{% endblock %}
+{% block scripts %}
+<script>
+document.getElementById('share').addEventListener('click', function(){
+  if (navigator.share) navigator.share({title: document.title, url: location.href}).catch(function(){});
+  else { navigator.clipboard.writeText(location.href); this.firstChild.textContent = 'Nusxalandi'; }
+});
+</script>
+{% endblock %}

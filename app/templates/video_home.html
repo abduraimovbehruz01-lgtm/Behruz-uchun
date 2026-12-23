@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% from "macros.html" import mcard with context %}
+{% block title %}Manga va manhva videolari o‘zbek tilida — {{ site_name }}{% endblock %}
+{% block desc %}Manga va manhvalarning videolarini o‘zbek tilida {{ site_name }} saytida tomosha qiling.{% endblock %}
+{% block body %}
+{% if not listing and items %}
+<section class="hero" aria-label="Yangi videolar"><div class="hero-row">
+  {% for m in items %}<a class="hero-card" href="/video/{{ m.slug }}">
+    {% if m.cover %}<img src="{{ media_url(m.cover) }}" alt="" {% if not loop.first %}loading="lazy"{% endif %}>{% endif %}
+    {% if m.rating %}<span class="rate">★ {{ m.rating }}</span>{% endif %}
+    <span class="t">{{ m.title }}<small>▶ {{ m.ep_count }} qism</small></span></a>{% endfor %}
+</div></section>
+{% endif %}
+<main class="wrap">
+  {% if listing %}<h1>{% if q %}“{{ q }}” videolari{% elif janr %}{{ janr }}{% else %}Barcha videolar{% endif %}</h1>{% else %}<h1 class="sr">Videolar</h1>{% endif %}
+  <nav class="chips" aria-label="Janrlar"><a href="/video?barchasi=1" class="{{ 'on' if listing and not janr and not q }}">Barchasi</a>{% for g in genres %}<a href="/video?janr={{ g|urlencode }}" class="{{ 'on' if g == janr }}">{{ g }}</a>{% endfor %}</nav>
+  {% if not items %}<div class="panel"><p class="sub" style="margin:0">{{ 'Hech narsa topilmadi.' if listing else 'Hozircha videolar yo‘q. Tez orada qo‘shiladi.' }}</p></div>
+  {% elif listing %}<div class="grid">{% for m in items %}{{ mcard(m, True) }}{% endfor %}</div>
+  {% else %}
+  <div class="cols">
+    <section class="main">
+      <div class="panel-head"><h2>So‘nggi qismlar</h2><a class="btn sm" href="/video?barchasi=1">Barchasi</a></div>
+      <div class="upd">{% for m in items %}
+        <div class="upd-item">
+          <a class="cover" href="/video/{{ m.slug }}" aria-label="{{ m.title }}">{% if m.cover %}<img src="{{ media_url(m.cover) }}" alt="" loading="lazy">{% endif %}</a>
+          <div class="body"><a href="/video/{{ m.slug }}" style="color:var(--text);font-weight:700">{{ m.title }}</a>
+            {% for e in last[m.id] %}<a class="chrow" href="/video/{{ m.slug }}/{{ e.season }}/{{ e.number }}"><span>{% if e.season > 1 %}{{ e.season }}-fasl {% endif %}{{ e.number }}-qism{% if e.price %} 🔒{% endif %}</span><span class="muted">{{ ago(e.created) }}</span></a>{% endfor %}
+          </div>
+        </div>{% endfor %}</div>
+    </section>
+    <aside class="side panel">
+      <div class="panel-head"><h2>Video reytinglar</h2></div>
+      <div class="tabs"><button type="button" class="on" data-tab="haftalik">Haftalik</button><button type="button" data-tab="oylik">Oylik</button><button type="button" data-tab="hammasi">Hammasi</button></div>
+      {% for key, list in ranks.items() %}<ol class="rank {{ '' if key == 'haftalik' else 'hidden' }}" data-list="{{ key }}">
+        {% for m in list %}<li><a href="/video/{{ m.slug }}"><span class="n">{{ loop.index }}</span><span class="cover">{% if m.cover %}<img src="{{ media_url(m.cover) }}" alt="" loading="lazy">{% endif %}</span>
+          <span class="info"><b>{{ m.title }}</b><span>Qismlar: {{ m.ep_count }} ta</span></span>{% if m.rating %}<span class="small" style="color:var(--acc);font-weight:700">{{ m.rating }}</span>{% endif %}</a></li>{% endfor %}
+      </ol>{% endfor %}
+    </aside>
+  </div>
+  {% endif %}
+</main>
+{% endblock %}
+{% block scripts %}
+<script>
+document.querySelectorAll('.tabs button').forEach(function(b){ b.addEventListener('click', function(){
+  document.querySelectorAll('.tabs button').forEach(function(x){x.classList.toggle('on', x===b)});
+  document.querySelectorAll('.rank').forEach(function(l){l.classList.toggle('hidden', l.dataset.list!==b.dataset.tab)});
+}); });
+</script>
+{% endblock %}

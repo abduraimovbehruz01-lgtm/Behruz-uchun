@@ -23,7 +23,7 @@
         {% endif %}
         <form method="post" action="/manga/{{ m.slug }}/saqlash"><button class="btn big ghost" type="submit">{{ '✓ Saqlangan' if saved else 'Saqlash' }}</button></form>
         <button class="btn big ghost" type="button" id="share">Ulashish</button>
-        {% if m.video_url %}<a class="btn big ghost" href="{{ m.video_url }}" target="_blank" rel="noopener">▶ Video</a>{% endif %}
+        {% if m.ep_count %}<a class="btn big ghost" href="/video/{{ m.slug }}">▶ Videosi ({{ m.ep_count }} qism)</a>{% endif %}
       </div>
       {% if m.description %}<p class="desc">{{ m.description }}</p>{% endif %}
       {% if user %}
