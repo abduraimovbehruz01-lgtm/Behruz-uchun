@@ -30,6 +30,8 @@
 (function(){
   var v = document.getElementById('v'); if (!v) return;
   var key = 'vpos:{{ ep.id }}', t = 0;
+  function fit(){ v.parentNode.classList.toggle('tall', v.videoHeight > v.videoWidth); }
+  v.addEventListener('loadedmetadata', fit); if (v.readyState) fit();
   v.addEventListener('loadedmetadata', function(){ try { var p = +localStorage.getItem(key); if (p > 5 && p < v.duration - 15) v.currentTime = p; } catch(e){} });
   v.addEventListener('timeupdate', function(){ if (Date.now() - t < 4000) return; t = Date.now(); try { localStorage.setItem(key, v.currentTime); } catch(e){} });
   v.addEventListener('ended', function(){ try { localStorage.removeItem(key); } catch(e){} });

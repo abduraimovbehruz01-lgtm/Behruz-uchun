@@ -211,3 +211,5 @@ footer.foot .links{display:flex;gap:18px;flex-wrap:wrap}
   .dock .coin{width:22px;height:22px}.dock .mid{margin-top:-30px;padding:0}.dock .mid img{width:58px;height:58px;border-radius:50%;border:2px solid var(--acc);box-shadow:0 0 0 4px var(--bg)}
   footer.foot{padding-bottom:calc(84px + env(safe-area-inset-bottom))}
 }
+.player.tall{aspect-ratio:9/16;height:78vh;max-width:100%;margin-left:auto;margin-right:auto}
+@media (max-width:760px){.watch .player.tall{height:auto;width:min(100vw,calc(78vh * 9 / 16));max-height:none;margin:0 auto;border-radius:12px}}
