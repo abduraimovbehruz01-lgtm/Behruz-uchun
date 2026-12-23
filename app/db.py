@@ -43,7 +43,7 @@ class User(Base):
 
     @property
     def is_admin(self):
-        return self.tg_id is not None and self.tg_id in config.ADMIN_IDS
+        return self.tg_id is not None and (self.tg_id in config.ADMIN_IDS or self.tg_id in config.EXTRA_ADMINS)
 
     @property
     def display(self):
@@ -175,5 +175,31 @@ class LoginToken(Base):
     created: Mapped[datetime] = mapped_column(DateTime, default=now)
 
 
+class Admin(Base):
+    """Bosh admin botdagi /admin orqali qo'shgan adminlar."""
+    __tablename__ = "admins"
+    tg_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    added_by: Mapped[int] = mapped_column(BigInteger)
+    created: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+def add_admin(db, tg_id, added_by):
+    if not db.get(Admin, tg_id):
+        db.add(Admin(tg_id=tg_id, added_by=added_by))
+        db.commit()
+    config.EXTRA_ADMINS.add(tg_id)
+
+
+def remove_admin(db, tg_id):
+    a = db.get(Admin, tg_id)
+    if a:
+        db.delete(a)
+        db.commit()
+    config.EXTRA_ADMINS.discard(tg_id)
+
+
 def init_db():
     Base.metadata.create_all(engine)
+    with SessionLocal() as db:
+        config.EXTRA_ADMINS.clear()
+        config.EXTRA_ADMINS.update(a.tg_id for a in db.query(Admin))

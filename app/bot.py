@@ -1,15 +1,16 @@
 """Telegram bot: saytga kirish, balans, tanga, yangi bob xabarlari, bank xabarlarini qabul qilish."""
 import asyncio
 import logging
+from html import escape
 
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import CommandObject, CommandStart, Command
 from aiogram.types import (InlineKeyboardButton, InlineKeyboardMarkup, Message,
                            WebAppInfo)
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from . import config, payments
-from .db import Bookmark, LoginToken, SessionLocal, User
+from .db import Bookmark, LoginToken, SessionLocal, User, add_admin, remove_admin
 
 log = logging.getLogger("bot")
 
@@ -100,10 +101,80 @@ async def channel_id(msg: Message):
     await msg.answer(f"Kanal ID: <code>{msg.chat.id}</code>\nBuni STORAGE_CHAT_ID ga yozing.", parse_mode="HTML")
 
 
+def is_owner(tg_id):
+    return tg_id in config.ADMIN_IDS
+
+
+def is_admin(tg_id):
+    return is_owner(tg_id) or tg_id in config.EXTRA_ADMINS
+
+
+def admin_panel(db):
+    """Adminlar ro'yxati va olib tashlash tugmalari (faqat bosh admin ko'radi)."""
+    names = {u.tg_id: u.display for u in db.scalars(
+        select(User).where(User.tg_id.in_(config.ADMIN_IDS | config.EXTRA_ADMINS)))}
+    lines = ["<b>👑 Bosh admin</b>"]
+    lines += [f"• {escape(names.get(i, 'Nomaʼlum'))} — <code>{i}</code>" for i in sorted(config.ADMIN_IDS)]
+    lines.append("\n<b>🛡 Adminlar</b>")
+    lines += [f"• {escape(names.get(i, 'Nomaʼlum'))} — <code>{i}</code>" for i in sorted(config.EXTRA_ADMINS)] or ["hali yoʻq"]
+    lines.append("\n➕ Qoʻshish: <code>/admin 123456789</code> yoki <code>/admin @username</code>\n"
+                 "Odam avval shu botga /start bosgan boʻlishi kerak.")
+    kb = [[_site_button("⚙️ Admin panel", "/admin")]]
+    kb += [[InlineKeyboardButton(text=f"❌ {names.get(i, i)}", callback_data=f"adm_del:{i}")]
+           for i in sorted(config.EXTRA_ADMINS)]
+    return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=kb)
+
+
+@dp.message(Command("admin"), F.chat.type == "private")
+async def admin_cmd(msg: Message, command: CommandObject):
+    me = msg.from_user.id
+    arg = (command.args or "").strip()
+    if not config.ADMIN_IDS:
+        await msg.answer(f"Bosh admin hali belgilanmagan.\nSizning ID: <code>{me}</code>\n"
+                         "Uni Render → Environment ga <code>ADMIN_IDS</code> nomi bilan qoʻshing.", parse_mode="HTML")
+        return
+    if not is_admin(me):
+        await msg.answer("Bu buyruq faqat adminlar uchun.")
+        return
+    if not is_owner(me):
+        await msg.answer("Siz adminsiz. Admin qoʻshish va olib tashlashni faqat bosh admin qiladi.",
+                         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[_site_button("⚙️ Admin panel", "/admin")]]))
+        return
+    with SessionLocal() as db:
+        if arg:
+            q = select(User).where(User.tg_id == int(arg)) if arg.isascii() and arg.isdigit() and len(arg) < 16 else \
+                select(User).where(func.lower(User.username) == arg.lstrip("@").lower())
+            found = list(db.scalars(q)) if arg.lstrip("@") else []
+            if len(found) != 1 or not found[0].tg_id:
+                await msg.answer("Bunday odam topilmadi. U avval shu botga /start bossin, keyin qayta urinib koʻring "
+                                 "(ID bilan qoʻshish ishonchliroq, uni /id buyrugʻi koʻrsatadi).")
+                return
+            u = found[0]
+            if is_admin(u.tg_id):
+                await msg.answer(f"{u.display} allaqachon admin.")
+                return
+            add_admin(db, u.tg_id, me)
+            await msg.answer(f"✅ {u.display} admin qilindi.")
+        text, kb = admin_panel(db)
+    await msg.answer(text, parse_mode="HTML", reply_markup=kb)
+
+
+@dp.callback_query(F.data.startswith("adm_del:"))
+async def admin_del(cb):
+    if not is_owner(cb.from_user.id):
+        await cb.answer("Faqat bosh admin olib tashlay oladi.", show_alert=True)
+        return
+    with SessionLocal() as db:
+        remove_admin(db, int(cb.data.split(":")[1]))
+        text, kb = admin_panel(db)
+    await cb.message.edit_text(text, parse_mode="HTML", reply_markup=kb)
+    await cb.answer("Olib tashlandi")
+
+
 @dp.message(F.forward_origin)
 async def forwarded(msg: Message):
     """Admin bank xabarini botga forward qilsa — to'lov sifatida tekshiriladi."""
-    if msg.from_user.id not in config.ADMIN_IDS:
+    if not is_admin(msg.from_user.id):
         return
     text = msg.text or msg.caption or ""
     with SessionLocal() as db:

@@ -23,6 +23,8 @@ DATA_DIR = _env("DATA_DIR", "./data")
 BOT_TOKEN = _env("BOT_TOKEN")
 BOT_USERNAME = _env("BOT_USERNAME").lstrip("@")
 ADMIN_IDS = {int(x) for x in _env("ADMIN_IDS").replace(" ", "").split(",") if x.isdigit()}
+# Botdagi /admin orqali qo'shilgan adminlar (bazadan yuklanadi). ADMIN_IDS — bosh adminlar.
+EXTRA_ADMINS: set[int] = set()
 # Rasmlar saqlanadigan yopiq kanal ID si (masalan -1001234567890). Bo'sh bo'lsa rasmlar diskka yoziladi.
 STORAGE_CHAT_ID = _env("STORAGE_CHAT_ID")
 
