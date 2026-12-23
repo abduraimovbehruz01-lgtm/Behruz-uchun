@@ -4,7 +4,7 @@ Qismlar:
   detect_panels  — sahifalarni (webtoon bo'lsa ketma-ket ulab) bo'sh oraliqlar bo'yicha panellarga kesadi
   contact_sheets — raqamlangan panellar ro'yxati (rasm), matn yozish uchun
   prepare_clip   — bitta panel uchun kadr: xira fon + panel yoki uzun panelni pastga surish
-  render_clip    — ffmpeg: zoom/surish + yuqori chapda «Telegram belgisi + MANHORA» + pastda subtitr
+  render_clip    — ffmpeg: zoom/surish + burchakda sayt manzili + pastda subtitr
   concat_clips, mux_music — yig'ish va qo'shiq qo'shish
 """
 import asyncio
@@ -28,7 +28,8 @@ Image.MAX_IMAGE_PIXELS = 400_000_000
 W = int(os.environ.get("MANGA_W", "720"))          # video eni; bo'yi 16:9 ga mos (720x1280)
 H = int(round(W * 16 / 9 / 2)) * 2
 FPS = int(os.environ.get("MANGA_FPS", "24"))
-BADGE = os.environ.get("MANGA_BADGE", "MANHORA").strip() or "MANHORA"
+BADGE = os.environ.get("MANGA_BADGE", "uzbekchamangalar.uz").strip() or "uzbekchamangalar.uz"
+CORNERS = ("yuqori-chap", "yuqori-ong", "past-chap", "past-ong")   # yozuv har videoda boshqa burchakda
 MIN_SEC = float(os.environ.get("MANGA_MIN_SEC", "2.2"))          # matnli panel eng kamida shuncha ko'rinadi
 SEC_PER_CHAR = float(os.environ.get("MANGA_SEC_PER_CHAR", "0.075"))
 NO_TEXT_SEC = float(os.environ.get("MANGA_NO_TEXT_SEC", "1.8"))  # matnsiz panel
@@ -574,34 +575,77 @@ def _wrap(draw, text, font, maxw):
     return lines
 
 
-def _plane_icon(d):
-    """Telegram uslubidagi belgi: ko'k doira ichida oq qog'oz samolyot (o'zimiz chizamiz)."""
-    S = 4
-    im = Image.new("RGBA", (d * S, d * S), (0, 0, 0, 0))
-    g = ImageDraw.Draw(im)
-    g.ellipse((0, 0, d * S - 1, d * S - 1), fill=(42, 171, 238, 255))
-    P = lambda x, y: (x * d * S, y * d * S)
-    g.polygon([P(0.20, 0.49), P(0.80, 0.25), P(0.66, 0.77), P(0.47, 0.60)], fill=(255, 255, 255, 255))
-    g.polygon([P(0.47, 0.60), P(0.45, 0.76), P(0.55, 0.66)], fill=(201, 223, 238, 255))
-    g.line([P(0.47, 0.60), P(0.80, 0.25)], fill=(201, 223, 238, 255), width=max(1, S))
-    return im.resize((d, d), Image.LANCZOS)
+def badge_image():
+    """Sayt manzili yozilgan yarim shaffof kichik yorliq (RGBA). «.uz» qismi sariq."""
+    k = W / 720
+    f = _font(int(23 * k))
+    head, dot, tail = BADGE.rpartition(".")
+    a, b = (head, dot + tail) if head and "@" not in BADGE else (BADGE, "")
+    probe = ImageDraw.Draw(Image.new("RGBA", (4, 4)))
+    wa, wb = probe.textlength(a, font=f), probe.textlength(b, font=f)
+    pad, bh = int(15 * k), int(42 * k)
+    im = Image.new("RGBA", (int(wa + wb + 2 * pad), bh), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle((0, 0, im.width - 1, bh - 1), radius=bh // 2, fill=(13, 14, 19, 165))
+    d.text((pad, bh // 2), a, font=f, fill=(255, 255, 255, 240), anchor="lm")
+    d.text((pad + wa, bh // 2), b, font=f, fill=(255, 181, 71, 255), anchor="lm")
+    return im
+
+
+def corner_xy(corner, bw, bh):
+    """Yorliqning kadrdagi joyi. Pastdagi burchaklar subtitrdan pastroqda turadi."""
+    k = W / 720
+    mx, top, bot = int(24 * k), int(70 * k), int(70 * k)
+    return (W - bw - mx if corner.endswith("ong") else mx), (H - bh - bot if corner.startswith("past") else top)
+
+
+def pick_corner(infos, workdir, avoid=None):
+    """Yozuv eng kam xalaqit beradigan burchak: hamma panelda shu joydagi chiziqlar (yuz, gap pufagi, matn)
+    eng kam bo'lgani. avoid — o'tgan videodagi burchak, u tanlanmaydi (har safar boshqa joy)."""
+    bim = badge_image()
+    q = 4
+    sw, sh, pad = W // q, H // q, 3
+    score = {c: [] for c in CORNERS}
+    for i, info in enumerate(infos):
+        try:
+            im = Image.open(os.path.join(workdir, "clips", f"b_{i:03d}.jpg"))
+            if info["mode"] == "zoom":
+                im.draft("L", (sw, sh))
+            im = im.convert("L")
+            fh = sh if info["mode"] == "zoom" else max(sh, round(im.height * sw / im.width))
+            a = np.asarray(im.resize((sw, fh), Image.BOX), dtype=np.float32)
+        except Exception as e:
+            log.warning("burchak tanlash: %d-kadr o'qilmadi: %r", i, e)
+            continue
+        offs = [0] if fh <= sh else [round((fh - sh) * t) for t in (0, 0.25, 0.5, 0.75, 1)]
+        for c in CORNERS:
+            x, y = (v // q for v in corner_xy(c, bim.width, bim.height))
+            x0, x1 = max(0, x - pad), min(sw, x + bim.width // q + pad)
+            vals = []
+            for o in offs:
+                r = a[o + max(0, y - pad):o + min(sh, y + bim.height // q + pad), x0:x1]
+                vals.append(float(np.abs(np.diff(r, axis=0)).mean() + np.abs(np.diff(r, axis=1)).mean()))
+            score[c].append(sum(vals) / len(vals))
+    # o'rtacha + eng yomon panellar: bitta-ikkita kadrda yuzni yopib qolmasin
+    res = {c: (float(np.mean(v) + 0.5 * np.percentile(v, 85)) if v else 0.0) for c, v in score.items()}
+    order = sorted((c for c in CORNERS if c != avoid), key=lambda c: res[c])
+    log.info("yozuv burchagi: %s (oldingi: %s) %s", order[0], avoid, {c: round(x, 1) for c, x in res.items()})
+    return order[0]
+
+
+def badge_layer(corner, out_path):
+    layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    b = badge_image()
+    layer.paste(b, corner_xy(corner, b.width, b.height))
+    layer.save(out_path, "PNG")
+    return out_path
 
 
 def overlay_layer(text, out_path):
-    """Kadr ustiga qo'yiladigan shaffof qatlam: yuqori chapda belgi + «MANHORA», pastda qalin oq subtitr."""
+    """Kadr ustiga qo'yiladigan shaffof qatlam: pastda qalin oq subtitr."""
     layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     d = ImageDraw.Draw(layer)
     k = W / 720
-    # nishon (badge)
-    bf = _font(int(24 * k))
-    icon = int(34 * k)
-    tw = d.textlength(BADGE, font=bf)
-    pad, gap = int(7 * k), int(9 * k)
-    bw, bh = int(pad + icon + gap + tw + 16 * k), int(48 * k)
-    bx, by = int(24 * k), int(78 * k)
-    d.rounded_rectangle((bx, by, bx + bw, by + bh), radius=bh // 2, fill=(18, 22, 30, 175))
-    layer.alpha_composite(_plane_icon(icon), (bx + pad, by + (bh - icon) // 2))
-    d.text((bx + pad + icon + gap, by + bh // 2), BADGE, font=bf, fill=(255, 255, 255, 255), anchor="lm")
     # subtitr
     text = " ".join((text or "").split()).upper()
     if text:
@@ -675,7 +719,7 @@ def clip_duration(text, info):
     return d
 
 
-async def render_clip(base_path, overlay_path, out_path, dur, info, maxrate):
+async def render_clip(base_path, overlay_path, out_path, dur, info, maxrate, badge_path):
     n = max(2, int(round(dur * FPS)))
     if info["mode"] == "pan":
         ease = f"clip((t-0.45)/({dur:.3f}-0.9),0,1)"
@@ -685,10 +729,15 @@ async def render_clip(base_path, overlay_path, out_path, dur, info, maxrate):
         main = (f"[0:v]zoompan=z='1+{ZOOM}*on/{n}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={n}:s={W}x{H}:fps={FPS},"
                 "setsar=1,format=yuv420p[a]")
         pre = ["-i", base_path]
-    fc = (main + ";[1:v]format=rgba,fade=t=in:st=0.05:d=0.25:alpha=1[o];"
-          "[a][o]overlay=0:0:shortest=1,format=yuv420p[v]")
+    # yozuv doim turadi (har panelda o'chib-yonmaydi), subtitr esa yumshoq chiqadi
+    fc = main + ";[1:v]format=rgba[b];[a][b]overlay=0:0:shortest=1"
+    extra = []
+    if overlay_path:
+        fc += "[ab];[2:v]format=rgba,fade=t=in:st=0.05:d=0.25:alpha=1[o];[ab][o]overlay=0:0:shortest=1"
+        extra = ["-loop", "1", "-framerate", str(FPS), "-i", overlay_path]
+    fc += ",format=yuv420p[v]"
     cmd = ["ffmpeg", "-nostdin", "-v", "error", "-y", "-filter_threads", video.THREADS, *pre,
-           "-loop", "1", "-framerate", str(FPS), "-i", overlay_path,
+           "-loop", "1", "-framerate", str(FPS), "-i", badge_path, *extra,
            "-filter_complex", fc, "-map", "[v]", "-frames:v", str(n), "-r", str(FPS), "-an",
            "-c:v", "libx264", "-preset", video.FINAL_PRESET, "-crf", CRF,
            "-maxrate", f"{maxrate}k", "-bufsize", f"{2 * maxrate}k", "-g", str(FPS * 2),
@@ -745,24 +794,29 @@ async def prepare_all(panels, workdir):
     return infos
 
 
-async def render_video(panels, texts, workdir, on_progress=None, durs=None, infos=None):
+async def render_video(panels, texts, workdir, on_progress=None, durs=None, infos=None,
+                       corner=None, subs=True):
     """Panellar + matnlar → ovozsiz video (concat). Qaytaradi (yo'l, jami soniya).
     durs — har panel davomiyligi (ovozli videoda ovozga qarab); bo'lmasa matn uzunligidan hisoblanadi.
-    infos — prepare_all natijasi (qayta hisoblamaslik uchun)."""
+    infos — prepare_all natijasi (qayta hisoblamaslik uchun). corner — yozuv burchagi (bo'lmasa o'zi tanlaydi);
+    subs=False — subtitr yozilmaydi (vaqtlar matn/ovoz bo'yicha qoladi)."""
     cdir = os.path.join(workdir, "clips")
     os.makedirs(cdir, exist_ok=True)
     if infos is None or len(infos) != len(panels):
         infos = await prepare_all(panels, workdir)
     if durs is None:
         durs = [clip_duration(texts[i] if i < len(texts) else "", infos[i]) for i in range(len(panels))]
+    corner = corner or await asyncio.to_thread(pick_corner, infos, workdir)
+    badge = await asyncio.to_thread(badge_layer, corner, os.path.join(cdir, "badge.png"))
     total = sum(durs)
     mr = video.video_maxrate(total)
     files = []
     for i, p in enumerate(panels):
         t = texts[i] if i < len(texts) else ""
-        ov = await asyncio.to_thread(overlay_layer, t, os.path.join(cdir, f"o_{i:03d}.png"))
+        ov = (await asyncio.to_thread(overlay_layer, t, os.path.join(cdir, f"o_{i:03d}.png"))
+              if subs and t.strip() else None)
         out = os.path.join(cdir, f"c_{i:03d}.mp4")
-        await render_clip(os.path.join(cdir, f"b_{i:03d}.jpg"), ov, out, durs[i], infos[i], mr)
+        await render_clip(os.path.join(cdir, f"b_{i:03d}.jpg"), ov, out, durs[i], infos[i], mr, badge)
         files.append(out)
         if on_progress:
             await on_progress(i + 1, len(panels))

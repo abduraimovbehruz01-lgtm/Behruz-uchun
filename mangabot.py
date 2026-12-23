@@ -59,6 +59,7 @@ class Sess:
     out: str | None = None
     music_id: str | None = None
     no_music: bool = False
+    subs: bool = True             # subtitr yozilsinmi (tugma bilan o'chiriladi)
     genres: list = field(default_factory=list)       # manga janri (qo'shiq tanlash uchun)
     mood: str = ""
     music_tried: list = field(default_factory=list)  # shu video uchun sinab ko'rilgan qo'shiqlar
@@ -434,12 +435,17 @@ def _choice_text(s):
     return t
 
 
+def _subs_label(s):
+    return "💬 Subtitr: yoqilgan" if s.subs else "🚫 Subtitr: o‘chirilgan"
+
+
 def _choice_kb(s, with_orig=False, regen=False):
     rows = [[("🎬 Ovozsiz yasash", "mg_go")]]
     if D.ovoz is not None:
         rows.append([("🗣 Gemini bilan o‘qit", "mg_gtts")])
     if D.eleven_key:
         rows.append([("🎙 ElevenLabs bilan o‘qit", "mg_eleven")])
+    rows.append([(_subs_label(s), "mg_subs")])
     rows.append([("📋 Ovoz uchun matn", "mg_copy")])
     if with_orig:
         rows.append([("↩️ Asl matnni qoldirish", "mg_orig")])
@@ -764,6 +770,21 @@ async def pick_music(s, other=False):
         return None
 
 
+async def next_corner(s):
+    """Sayt yozuvi burchagi: har videoda oldingisidan boshqa va eng kam xalaqit beradigan joy.
+    Oxirgi burchak chatdagi sozlamalarda saqlanadi — bot qayta yonsa ham navbat buzilmaydi."""
+    lib = None
+    try:
+        lib = await D.music.load(D.bot, s.chat_id, D.work_dir)
+    except Exception as e:
+        log.warning("manga: oxirgi burchak o'qilmadi: %r", e)
+    c = await asyncio.to_thread(manga.pick_corner, s.infos, s.dir, (lib or {}).get("manga_burchak"))
+    if lib is not None:
+        lib["manga_burchak"] = c
+        D.music.save_soon(D.bot, s.chat_id)
+    return c
+
+
 async def render(s, durs=None, st=None, prev=None):
     """Panellardan video yasaydi. durs — ovozli videoda har panel davomiyligi (bo'lmasa — ovozsiz video)."""
     prev = prev or ("done" if s.out else "texts")
@@ -784,7 +805,7 @@ async def render(s, durs=None, st=None, prev=None):
             if s.infos is None or len(s.infos) != len(s.panels):
                 s.infos = await manga.prepare_all(s.panels, s.dir)
             s.silent, s.total = await manga.render_video(s.panels, s.texts or [], s.dir, prog, durs=durs,
-                                                         infos=s.infos)
+                                                         infos=s.infos, corner=await next_corner(s), subs=s.subs)
         await finish(s, st)
     except asyncio.CancelledError:
         raise
@@ -1066,6 +1087,18 @@ async def on_cb(c: CallbackQuery):
         if s.texts is None:
             s.texts = [""] * len(s.panels)
         return await render(s)
+    if act == "mg_subs":
+        if s.state != "texts":
+            return await c.answer()
+        s.subs = not s.subs
+        await c.answer("Subtitr yoziladi" if s.subs else "Subtitrsiz: faqat rasm, ovoz va sayt yozuvi")
+        rows = [[InlineKeyboardButton(text=_subs_label(s), callback_data="mg_subs") if x.callback_data == "mg_subs"
+                 else x for x in row] for row in c.message.reply_markup.inline_keyboard]
+        try:
+            await c.message.edit_reply_markup(reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+        except Exception:
+            pass
+        return
     if act == "mg_orig":
         if s.state != "texts" or not s.orig:
             return await c.answer()
