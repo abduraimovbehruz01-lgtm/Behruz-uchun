@@ -3,6 +3,7 @@
 <h1>{{ m.title if m else 'Yangi asar' }}</h1>
 {% if m %}<a href="/manga/{{ m.slug }}" target="_blank">Saytda ko‘rish →</a>{% endif %}
 {% if xato %}<div class="notice">{{ xato }}</div>{% endif %}
+{% if ish %}<div class="notice" id="ish" data-id="{{ ish }}" role="status">Bob tayyorlanmoqda…</div>{% endif %}
 {% if ok %}<div class="notice ok">{{ ok }}</div>{% endif %}
 
 {% if m %}
@@ -14,8 +15,8 @@
       <label>Narxi (tanga, 0 = bepul)<input type="number" name="price" value="0" min="0" required></label>
       <label>Bob nomi (ixtiyoriy)<input type="text" name="title" maxlength="200"></label>
     </div>
-    <label class="drop">Sahifa rasmlarini tanlang (bir nechta rasm) yoki bitta ZIP fayl. Fayl nomidagi raqam bo‘yicha tartiblanadi (1.jpg, 2.jpg …).
-      <input type="file" name="files" multiple accept="image/*,.zip" required style="margin-top:10px">
+    <label class="drop">Bob fayllari: rasmlar, PDF, ZIP yoki CBZ. Bir nechta fayl tanlasa ham bo‘ladi, nomidagi raqam bo‘yicha tartiblanadi (1.jpg, 2.jpg …).
+      <input type="file" name="files" multiple required style="margin-top:10px">
     </label>
     <label class="chk"><input type="checkbox" name="notify" value="1" checked>Saqlagan foydalanuvchilarga botda xabar yuborish</label>
     <button class="btn" style="align-self:flex-start" id="upbtn">Bobni joylash</button>
@@ -75,7 +76,24 @@
 {% block scripts %}
 {% if m %}{% include "admin/_episodes_js.html" %}{% endif %}
 <script>
-var f = document.getElementById('upform');
-if (f) f.addEventListener('submit', function(){ var b = document.getElementById('upbtn'); b.disabled = true; b.textContent = 'Yuklanmoqda… kuting'; });
+(function(){
+  var f = document.getElementById('upform'), b = document.getElementById('upbtn'), box = document.getElementById('ish');
+  if (f) f.addEventListener('submit', function(e){
+    e.preventDefault(); b.disabled = true;
+    var x = new XMLHttpRequest(); x.open('POST', f.action);
+    x.upload.onprogress = function(p){ b.textContent = 'Yuklanmoqda… ' + Math.round(p.loaded / p.total * 100) + '%'; };
+    function bad(t){ alert(t); b.disabled = false; b.textContent = 'Bobni joylash'; }
+    x.onerror = function(){ bad('Internet uzildi, qayta urinib ko‘ring'); };
+    x.onload = function(){ var j = {}; try { j = JSON.parse(x.responseText); } catch(e){} j.ok ? location.href = f.action.replace(/\/bob$/, '') + '?ish=' + j.ish : bad(j.xato || 'Server xatosi ' + x.status); };
+    x.send(new FormData(f));
+  });
+  if (box) (function poll(){
+    fetch('/admin/ish/' + box.dataset.id).then(function(r){ return r.json(); }).then(function(j){
+      box.textContent = j.matn;
+      if (j.holat === 'ok') { box.classList.add('ok'); setTimeout(function(){ location.href = location.pathname; }, 1500); }
+      else if (j.holat === 'ishda') setTimeout(poll, 1500);
+    }).catch(function(){ setTimeout(poll, 3000); });
+  })();
+})();
 </script>
 {% endblock %}

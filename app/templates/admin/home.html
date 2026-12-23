@@ -7,10 +7,10 @@
   <div class="kpi"><span class="small muted">Bugun sotilgan tanga</span><b>{{ stats.coins }}</b></div>
   <div class="kpi"><span class="small muted">Yangi foydalanuvchilar (bugun)</span><b>{{ stats.new_users }}</b></div>
   <div class="kpi"><span class="small muted">Jami foydalanuvchilar</span><b>{{ stats.users }}</b></div>
-  <div class="kpi"><span class="small muted">Kutilayotgan to‘lovlar</span><b style="color:var(--acc)">{{ stats.pending }}</b></div>
+  <div class="kpi"><span class="small muted">Tekshirilmagan cheklar</span><b style="color:var(--acc)">{{ stats.pending }}</b></div>
 </div>
-{% if not config.PAYMENT_WEBHOOK_SECRET %}
-<div class="notice">Avtomatik to‘lov hali sozlanmagan: PAYMENT_WEBHOOK_SECRET berilmagan. Hozircha to‘lovlarni «To‘lovlar» bo‘limida qo‘lda tasdiqlang.</div>
+{% if not config.PAY_CARD_NUMBER %}
+<div class="notice">To‘lov kartasi hali qo‘yilmagan. Botga yozing: <b>/karta 8600 1234 5678 9012 Ism Familiya</b></div>
 {% endif %}
 <section class="panel">
   <div class="panel-head"><h2>Kutilayotgan to‘lovlar</h2><a href="/admin/tolovlar">Hammasi →</a></div>

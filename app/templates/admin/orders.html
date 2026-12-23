@@ -2,7 +2,7 @@
 {% block admin %}
 <h1>To‘lovlar</h1>
 <div class="actions">
-  {% for k, v in [('', 'Hammasi'), ('pending', 'Kutilmoqda'), ('paid', 'To‘langan'), ('expired', 'Muddati o‘tgan'), ('cancelled', 'Bekor')] %}
+  {% for k, v in [('', 'Hammasi'), ('review', '🧾 Chek keldi'), ('pending', 'Kutilmoqda'), ('paid', 'To‘langan'), ('expired', 'Muddati o‘tgan'), ('cancelled', 'Bekor')] %}
   <a class="btn sm {{ '' if holat == k else 'soft' }}" href="/admin/tolovlar?holat={{ k }}">{{ v }}</a>
   {% endfor %}
 </div>

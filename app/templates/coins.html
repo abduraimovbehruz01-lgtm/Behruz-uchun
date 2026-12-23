@@ -2,6 +2,7 @@
 {% block title %}Tanga sotib olish — {{ site_name }}{% endblock %}
 {% block body %}
 <main class="wrap">
+  {% if not config.PAY_CARD_NUMBER %}<div class="notice">To‘lov tez orada ishga tushadi. Hozircha tanga sotib olib bo‘lmaydi.</div>{% endif %}
   {% if kam %}<div class="notice">Bobni ochish uchun tanga yetmadi. Quyidan paket tanlang.</div>{% endif %}
   <div class="panel" style="display:flex;flex-wrap:wrap;gap:16px;justify-content:space-between;align-items:center">
     <div><span class="muted">Balansingiz</span><div class="bignum">{{ user.balance if user else 0 }} tanga</div></div>
@@ -29,7 +30,7 @@
           <ol class="steps">
             <li>Tanga miqdorlaridan birini tanlang va «Karta orqali to‘lash» tugmasini bosing</li>
             <li>Ko‘rsatilgan kartaga AYNAN ko‘rsatilgan summani bank ilovasi orqali o‘tkazing</li>
-            <li>Pul tushishi bilan tangalar hisobingizga o‘zi qo‘shiladi</li>
+            <li>Chekni (skrinshot yoki PDF) botga yuboring. Admin tasdiqlagach, tangalar hisobingizga qo‘shiladi</li>
             <li>Tangalar yordamida istalgan qulflangan bobni oching</li>
           </ol>
         </div>
@@ -46,13 +47,13 @@
     <aside class="side panel" style="display:flex;flex-direction:column;gap:12px">
       <h2>To‘lov usuli</h2>
       <label class="method"><input type="radio" name="usul" value="card" checked>
-        <span style="display:flex;flex-direction:column"><b>Karta orqali</b><span class="small muted">Avtomatik to‘lov · Uzcard / Humo / Visa</span></span></label>
+        <span style="display:flex;flex-direction:column"><b>Karta orqali</b><span class="small muted">O‘tkazma va chek · admin tasdiqlaydi</span></span></label>
       {% if config.PAY_ADMIN_USERNAME %}
       <label class="method"><input type="radio" name="usul" value="admin">
         <span style="display:flex;flex-direction:column"><b>Telegram admin</b><span class="small muted">Admin bilan yozishib</span></span></label>
       {% endif %}
       {% if user %}
-      <button class="btn big" type="submit">Karta orqali to‘lash</button>
+      <button class="btn big" type="submit" {{ 'disabled' if not config.PAY_CARD_NUMBER and not config.PAY_ADMIN_USERNAME }}>Karta orqali to‘lash</button>
       {% else %}
       <a class="btn big" href="/kirish?keyin=/tanga">Kirish va to‘lash</a>
       {% endif %}

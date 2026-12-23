@@ -212,6 +212,31 @@ class Order(Base):
     user: Mapped[User] = relationship()
 
 
+class Receipt(Base):
+    """Foydalanuvchi botga yuborgan to'lov cheki (skrinshot, PDF ...)."""
+    __tablename__ = "receipts"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    order_id: Mapped[int] = mapped_column(ForeignKey("orders.id", ondelete="CASCADE"), index=True)
+    file_id: Mapped[str] = mapped_column(String(300))
+    unique_id: Mapped[str] = mapped_column(String(80), index=True)
+    filename: Mapped[str] = mapped_column(String(200), default="")
+    created: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class Setting(Base):
+    """Botdan o'zgartiriladigan sozlamalar (masalan, to'lov kartasi)."""
+    __tablename__ = "settings"
+    key: Mapped[str] = mapped_column(String(40), primary_key=True)
+    value: Mapped[str] = mapped_column(String(300), default="")
+
+
+def set_card(db, number, owner):
+    for k, v in (("card_number", number), ("card_owner", owner)):
+        db.merge(Setting(key=k, value=v))
+    db.commit()
+    config.PAY_CARD_NUMBER, config.PAY_CARD_OWNER = number, owner
+
+
 class BankMessage(Base):
     __tablename__ = "bank_messages"
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -255,5 +280,9 @@ def remove_admin(db, tg_id):
 def init_db():
     Base.metadata.create_all(engine)
     with SessionLocal() as db:
+        num = db.get(Setting, "card_number")
+        if num and num.value:
+            own = db.get(Setting, "card_owner")
+            config.PAY_CARD_NUMBER, config.PAY_CARD_OWNER = num.value, own.value if own else ""
         config.EXTRA_ADMINS.clear()
         config.EXTRA_ADMINS.update(a.tg_id for a in db.query(Admin))

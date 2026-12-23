@@ -15,9 +15,12 @@
     <div class="paybox warn">
       <span class="small" style="color:#E9C98A">AYNAN shu summani o‘tkazing</span>
       <span class="bignum">{{ fmt_sum(o.amount) }}</span>
-      <span class="small" style="color:#E9C98A">Oxirgi raqamlar ({{ o.amount - o.price }}) to‘lovingizni avtomatik tanib olish uchun. Boshqa summa o‘tkazsangiz, tanga avtomatik tushmaydi.</span>
+      <span class="small" style="color:#E9C98A">Oxirgi raqamlar ({{ o.amount - o.price }}) to‘lovingizni tanib olish uchun kerak.</span>
       <button class="btn sm ghost" type="button" style="align-self:flex-start" data-copy="{{ o.amount }}">Summani nusxalash</button>
     </div>
+    {% if bot_username %}<div class="paybox"><b>Pulni o‘tkazdingizmi?</b>
+      <span class="sub">Chekni botga yuboring: skrinshot yoki PDF. Admin ko‘rib tasdiqlaydi.</span>
+      <a class="btn big tgl" href="https://t.me/{{ bot_username }}?start=chek_{{ o.id }}">📎 Chekni botga yuborish</a></div>{% endif %}
     <div style="display:flex;align-items:center;gap:10px" class="sub"><span class="coin" style="width:10px;height:10px"></span>To‘lov kutilmoqda · <span id="left">{{ left // 60 }}:{{ '%02d' % (left % 60) }}</span> qoldi</div>
     {% else %}
     <div class="paybox">
@@ -28,6 +31,13 @@
     <form method="post" action="/tanga/buyurtma/{{ o.id }}/bekor"><button class="btn ghost">Bekor qilish</button></form>
   </div>
 
+  <div id="rev" class="{{ '' if o.status == 'review' else 'hidden' }} panel" style="display:flex;flex-direction:column;gap:12px;align-items:flex-start">
+    <span class="eyebrow">Chek qabul qilindi</span>
+    <h2>Admin tekshiryapti</h2>
+    <p class="sub" style="margin:0">Buyurtma #{{ o.id }}, {{ fmt_sum(o.amount) }}. Tasdiqlangach tangalar o‘zi qo‘shiladi va botga xabar keladi. Sahifani yopsangiz ham bo‘ladi.</p>
+    <a class="btn ghost" href="/">O‘qishga qaytish</a>
+  </div>
+
   <div id="done" class="{{ '' if o.status == 'paid' else 'hidden' }} panel" style="display:flex;flex-direction:column;gap:12px;align-items:flex-start">
     <span class="eyebrow" style="color:var(--ok)">To‘lov qabul qilindi</span>
     <h1>+{{ o.coins + o.bonus }} tanga</h1>
@@ -36,8 +46,9 @@
   </div>
 
   <div id="gone" class="{{ '' if o.status in ('expired', 'cancelled', 'rejected') else 'hidden' }} panel" style="display:flex;flex-direction:column;gap:12px;align-items:flex-start">
-    <h2>Buyurtma {{ 'muddati tugadi' if o.status == 'expired' else 'bekor qilindi' }}</h2>
-    <p class="sub" style="margin:0">Agar pul o‘tkazgan bo‘lsangiz, adminga yozing — tekshirib tangani qo‘shib beradi.</p>
+    <h2>Buyurtma {{ 'muddati tugadi' if o.status == 'expired' else 'rad etildi' if o.status == 'rejected' else 'bekor qilindi' }}</h2>
+    <p class="sub" style="margin:0">Pul o‘tkazgan bo‘lsangiz, chekni botga yuboring, admin tekshirib tangani qo‘shadi.</p>
+    {% if bot_username and o.method == 'card' %}<a class="btn tgl" href="https://t.me/{{ bot_username }}?start=chek_{{ o.id }}">📎 Chekni botga yuborish</a>{% endif %}
     <a class="btn" href="/tanga">Yangi buyurtma</a>
   </div>
 </main>
@@ -47,14 +58,19 @@
 document.querySelectorAll('[data-copy]').forEach(function(b){
   b.addEventListener('click', function(){ navigator.clipboard.writeText(b.dataset.copy); b.textContent = 'Nusxalandi ✓'; });
 });
-{% if o.status == 'pending' %}
+document.querySelectorAll('.tgl').forEach(function(a){ a.addEventListener('click', function(e){
+  var tg = window.Telegram && window.Telegram.WebApp; if (tg && tg.initData && tg.openTelegramLink) { e.preventDefault(); tg.openTelegramLink(a.href); tg.close(); }
+}); });
+{% if o.status in ('pending', 'review') %}
 (function(){
   var left = {{ left }}, el = document.getElementById('left');
   setInterval(function(){ if (left > 0) left--; if (el) el.textContent = Math.floor(left/60) + ':' + String(left%60).padStart(2,'0'); }, 1000);
   var iv = setInterval(function(){
     fetch('/api/buyurtma/{{ o.id }}').then(function(r){return r.json()}).then(function(j){
-      if (j.status === 'paid') { clearInterval(iv); document.getElementById('wait').classList.add('hidden'); document.getElementById('bal').textContent = j.balance; document.getElementById('done').classList.remove('hidden'); }
-      else if (j.status !== 'pending') { clearInterval(iv); document.getElementById('wait').classList.add('hidden'); document.getElementById('gone').classList.remove('hidden'); }
+      var id = {paid: 'done', review: 'rev', pending: 'wait'}[j.status] || 'gone';
+      if (id === 'done') document.getElementById('bal').textContent = j.balance;
+      ['wait', 'rev', 'done', 'gone'].forEach(function(x){ document.getElementById(x).classList.toggle('hidden', x !== id); });
+      if (id === 'done' || id === 'gone') clearInterval(iv);
     }).catch(function(){});
   }, 4000);
 })();

@@ -9,13 +9,13 @@
     <td>{{ o.coins }}{% if o.bonus %}+{{ o.bonus }}{% endif %}</td>
     <td><b>{{ fmt_sum(o.amount) }}</b></td>
     <td>{{ 'Karta' if o.method == 'card' else 'Admin' }}</td>
-    <td class="st-{{ o.status }}">{{ {'pending':'Kutilmoqda','paid':'To‘langan','expired':'Muddati o‘tdi','cancelled':'Bekor','rejected':'Rad etildi'}[o.status] }}</td>
+    <td class="st-{{ o.status }}">{{ {'review':'🧾 Chek keldi','pending':'Kutilmoqda','paid':'To‘langan','expired':'Muddati o‘tdi','cancelled':'Bekor','rejected':'Rad etildi'}[o.status] }}{% for r in o.receipts %} <a href="/admin/chek/{{ r.id }}" target="_blank">chek{{ loop.index if o.receipts|length > 1 }}</a>{% endfor %}</td>
     <td class="small muted">{{ ago(o.created) }}</td>
     <td style="white-space:nowrap">
       {% if o.status != 'paid' %}
       <form method="post" action="/admin/tolov/{{ o.id }}/tasdiq" style="display:inline"><button class="btn sm">Tasdiqlash</button></form>
       {% endif %}
-      {% if o.status == 'pending' %}
+      {% if o.status in ('pending', 'review') %}
       <form method="post" action="/admin/tolov/{{ o.id }}/rad" style="display:inline"><button class="btn sm ghost">Rad</button></form>
       {% endif %}
     </td>

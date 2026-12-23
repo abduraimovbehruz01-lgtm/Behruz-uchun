@@ -2,12 +2,10 @@
 import asyncio
 import hashlib
 import hmac
-import io
 import json
 import logging
 import re
 import secrets
-import zipfile
 from contextlib import asynccontextmanager
 from datetime import timedelta
 from urllib.parse import parse_qsl
@@ -401,6 +399,8 @@ def coins(request: Request, kam: int = 0):
 def new_order(request: Request, paket: int = Form(...), usul: str = Form("card")):
     with SessionLocal() as db:
         u = need_login(request, db)
+        if usul == "card" and not config.PAY_CARD_NUMBER:
+            return RedirectResponse("/tanga?karta=0", 303)
         if not 0 <= paket < len(config.PACKS) or usul not in ("card", "admin"):
             raise HTTPException(400)
         o = payments.create_order(db, u, paket, usul)
@@ -575,15 +575,16 @@ def admin_home(request: Request):
             coins=db.scalar(select(func.coalesce(func.sum(Order.coins + Order.bonus), 0))
                             .where(Order.status == "paid", Order.paid_at >= today)),
             new_users=db.scalar(select(func.count()).select_from(User).where(User.created >= today)),
-            pending=db.scalar(select(func.count()).select_from(Order).where(Order.status == "pending")),
+            pending=db.scalar(select(func.count()).select_from(Order).where(Order.status == "review")),
             users=db.scalar(select(func.count()).select_from(User)),
             mangas=db.scalar(select(func.count()).select_from(Manga)),
             month=db.scalar(select(func.coalesce(func.sum(Order.price), 0)).where(
                 Order.status == "paid", Order.paid_at >= now() - timedelta(days=30))),
         )
-        orders = list(db.scalars(select(Order).where(Order.status == "pending").order_by(Order.created.desc())))
+        orders = list(db.scalars(select(Order).where(Order.status.in_(("review", "pending"))).order_by(Order.status.desc(), Order.created.desc())))
         for o in orders:
             _ = o.user
+        chek.attach(db, orders)
         bank = list(db.scalars(select(BankMessage).order_by(BankMessage.created.desc()).limit(8)))
         return render(request, "admin/home.html", db, user=u, stats=stats, orders=orders, bank=bank, tab="home")
 
@@ -646,7 +647,7 @@ async def admin_manga_save(request: Request, mid: int = Form(0), title: str = Fo
 
 
 @app.get("/admin/asar/{mid}", response_class=HTMLResponse)
-def admin_manga_edit(request: Request, mid: int, xato: str = "", ok: str = ""):
+def admin_manga_edit(request: Request, mid: int, xato: str = "", ok: str = "", ish: str = ""):
     with SessionLocal() as db:
         u = need_admin(request, db)
         m = db.get(Manga, mid)
@@ -657,7 +658,7 @@ def admin_manga_edit(request: Request, mid: int, xato: str = "", ok: str = ""):
                                  .where(Chapter.manga_id == m.id).group_by(Page.chapter_id)).all())
         next_num = (max((c.number for c in m.chapters), default=0)) + 1
         return render(request, "admin/manga_form.html", db, user=u, m=m, kinds=KINDS, genres=GENRES,
-                      chapters=chapters, counts=counts, next_num=next_num, **video.admin_ctx(db, m), xato=xato, ok=ok, tab="mangas")
+                      chapters=chapters, counts=counts, next_num=next_num, **video.admin_ctx(db, m), xato=xato, ok=ok, ish=ish, tab="mangas")
 
 
 @app.post("/admin/asar/{mid}/ochirish")
@@ -669,53 +670,6 @@ def admin_manga_delete(request: Request, mid: int):
             db.delete(m)
             db.commit()
     return RedirectResponse("/admin/asarlar", 303)
-
-
-def _natural_key(name):
-    return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", name)]
-
-
-@app.post("/admin/asar/{mid}/bob")
-async def admin_chapter_upload(request: Request, mid: int, number: int = Form(...), title: str = Form(""),
-                               price: int = Form(0), notify: str = Form(""),
-                               files: list[UploadFile] = File(...)):
-    with SessionLocal() as db:
-        need_admin(request, db)
-        m = db.get(Manga, mid)
-        if not m:
-            raise HTTPException(404)
-        if db.scalar(select(Chapter.id).where(Chapter.manga_id == mid, Chapter.number == number)):
-            return RedirectResponse(f"/admin/asar/{mid}?xato=Bob+{number}+allaqachon+bor", 303)
-    images = []
-    for f in files:
-        data = await f.read()
-        if not data:
-            continue
-        if f.filename.lower().endswith(".zip"):
-            with zipfile.ZipFile(io.BytesIO(data)) as z:
-                for name in sorted(z.namelist(), key=_natural_key):
-                    if name.lower().rsplit(".", 1)[-1] in ("jpg", "jpeg", "png", "webp", "gif") and not name.startswith("__MACOSX"):
-                        images.append((name, z.read(name)))
-        else:
-            images.append((f.filename, data))
-    images.sort(key=lambda x: _natural_key(x[0]))
-    if not images:
-        return RedirectResponse(f"/admin/asar/{mid}?xato=Rasm+topilmadi", 303)
-    refs = []
-    for name, data in images:
-        refs.append(await asyncio.to_thread(storage.save, data, name))
-    with SessionLocal() as db:
-        m = db.get(Manga, mid)
-        ch = Chapter(manga_id=mid, number=number, title=title.strip(), price=max(0, price))
-        db.add(ch)
-        db.flush()
-        for i, r in enumerate(refs):
-            db.add(Page(chapter_id=ch.id, idx=i, ref=r))
-        m.updated = now()
-        db.commit()
-        if notify:
-            tgbot.schedule(tgbot.notify_new_chapter(m.id, m.title, m.slug, number))
-    return RedirectResponse(f"/admin/asar/{mid}?ok=Bob+{number}+joylandi+({len(refs)}+sahifa)", 303)
 
 
 @app.post("/admin/bob/{cid}/narx")
@@ -753,6 +707,7 @@ def admin_orders(request: Request, holat: str = ""):
         orders = list(db.scalars(st))
         for o in orders:
             _ = o.user
+        chek.attach(db, orders)
         bank = list(db.scalars(select(BankMessage).order_by(BankMessage.created.desc()).limit(50)))
         return render(request, "admin/orders.html", db, user=u, orders=orders, holat=holat, bank=bank,
                       tab="orders")
@@ -765,12 +720,13 @@ def admin_order_action(request: Request, oid: int, action: str):
         o = db.get(Order, oid)
         if not o:
             raise HTTPException(404)
-        if action == "tasdiq" and o.status in ("pending", "expired", "cancelled"):
-            payments.mark_paid(db, o, note="admin tasdiqladi")
-            tgbot.schedule(tgbot.notify_paid(o))
-        elif action == "rad" and o.status == "pending":
+        if action == "tasdiq" and o.status != "paid":
+            if payments.mark_paid(db, o, note="admin tasdiqladi"):
+                tgbot.schedule(tgbot.notify_paid(o))
+        elif action == "rad" and o.status in ("pending", "review"):
             o.status = "rejected"
             db.commit()
+            tgbot.schedule(chek.notify_rejected(o.user_id, o.id))
     return RedirectResponse(request.headers.get("referer") or "/admin/tolovlar", 303)
 
 
@@ -841,3 +797,8 @@ async def forbidden(request: Request, exc):
 from . import video  # noqa: E402  (yuqoridagi yordamchilardan foydalanadi)
 
 app.include_router(video.router)
+
+from . import chek, yuklash  # noqa: E402,F401
+
+app.include_router(chek.router)
+app.include_router(yuklash.router)

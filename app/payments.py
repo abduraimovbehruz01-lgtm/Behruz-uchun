@@ -11,7 +11,7 @@ import random
 import re
 from datetime import timedelta
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from . import config
 from .db import BankMessage, Order, User, now
@@ -60,7 +60,7 @@ def create_order(db, user: User, pack_index: int, method: str) -> Order:
     # Foydalanuvchining eski kutilayotgan karta buyurtmalarini bekor qilamiz
     for o in db.scalars(select(Order).where(Order.user_id == user.id, Order.status == "pending")):
         o.status = "cancelled"
-    used = set(db.scalars(select(Order.amount).where(Order.status == "pending")))
+    used = set(db.scalars(select(Order.amount).where(Order.status.in_(("pending", "review")))))
     amount = price
     if method == "card":
         choices = [price + k for k in range(1, 1000) if price + k not in used]
@@ -72,14 +72,17 @@ def create_order(db, user: User, pack_index: int, method: str) -> Order:
 
 
 def mark_paid(db, order: Order, note=""):
-    if order.status == "paid":
+    # ikki admin birdan bossa yoki bank xabari bilan bir vaqtga tushsa ham tanga bir marta qo'shiladi
+    res = db.execute(update(Order).where(Order.id == order.id, Order.status != "paid")
+                     .values(status="paid", paid_at=now(), note=note))
+    if res.rowcount == 0:
+        db.rollback()
         return False
-    order.status = "paid"
-    order.paid_at = now()
-    order.note = note
-    user = db.get(User, order.user_id)
-    user.balance += order.coins + order.bonus
+    db.execute(update(User).where(User.id == order.user_id)
+               .values(balance=User.balance + order.coins + order.bonus))
     db.commit()
+    db.expire_all()
+    db.refresh(order)
     return True
 
 
@@ -96,7 +99,7 @@ def handle_bank_text(db, text: str):
     if amounts:
         msg.amount = amounts[0]
     pending = {o.amount: o for o in db.scalars(
-        select(Order).where(Order.status == "pending", Order.method == "card"))}
+        select(Order).where(Order.status.in_(("pending", "review")), Order.method == "card"))}
     for a in amounts:
         if a in pending:
             order = pending[a]

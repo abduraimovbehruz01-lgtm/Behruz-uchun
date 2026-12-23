@@ -4,6 +4,7 @@ import logging
 from html import escape
 
 from aiogram import Bot, Dispatcher, F
+from aiogram.dispatcher.event.bases import SkipHandler
 from aiogram.filters import CommandObject, CommandStart, Command
 from aiogram.types import (BotCommand, InlineKeyboardButton, InlineKeyboardMarkup, MenuButtonWebApp, Message,
                            WebAppInfo)
@@ -33,7 +34,7 @@ def main_menu():
     return InlineKeyboardMarkup(inline_keyboard=[
         [_site_button("📖 Saytni ochish")],
         [InlineKeyboardButton(text="💰 Balansim", callback_data="balance"),
-         _site_button("🪙 Tanga sotib olish", "/tanga")],
+         InlineKeyboardButton(text="🪙 Tanga sotib olish", callback_data="buy")],
     ])
 
 
@@ -53,6 +54,9 @@ def upsert_user(db, tg_user) -> User:
 @dp.message(CommandStart())
 async def start(msg: Message, command: CommandObject):
     arg = (command.args or "").strip()
+    if arg.startswith("chek_") and arg[5:].isascii() and arg[5:].isdigit() and len(arg) < 15:
+        from . import chek
+        return await chek.ask_receipt(msg, int(arg[5:]))
     with SessionLocal() as db:
         user = upsert_user(db, msg.from_user)
         if arg.startswith("login_"):
@@ -79,7 +83,7 @@ async def balance_cb(cb):
         user = upsert_user(db, cb.from_user)
         await cb.message.answer(f"💰 Balansingiz: <b>{user.balance} tanga</b>", parse_mode="HTML",
                                 reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                                    [_site_button("🪙 Tanga sotib olish", "/tanga")]]))
+                                    [InlineKeyboardButton(text="🪙 Tanga sotib olish", callback_data="buy")]]))
     await cb.answer()
 
 
@@ -174,8 +178,8 @@ async def admin_del(cb):
 @dp.message(F.forward_origin)
 async def forwarded(msg: Message):
     """Admin bank xabarini botga forward qilsa — to'lov sifatida tekshiriladi."""
-    if not is_admin(msg.from_user.id):
-        return
+    if not is_admin(msg.from_user.id) or not (msg.text or msg.caption):
+        raise SkipHandler()   # forward qilingan chek bo'lishi mumkin — keyingi handler ko'radi
     text = msg.text or msg.caption or ""
     with SessionLocal() as db:
         result, order = payments.handle_bank_text(db, text)
@@ -253,6 +257,7 @@ async def setup_menu():
                 menu_button=MenuButtonWebApp(text="📖 Mangalar", web_app=WebAppInfo(url=config.SITE_URL + "/")))
         await bot.set_my_commands([
             BotCommand(command="start", description="Botni ishga tushirish"),
+            BotCommand(command="tanga", description="Tanga sotib olish"),
             BotCommand(command="balans", description="Tanga balansim"),
             BotCommand(command="id", description="Telegram ID raqamim"),
         ])
