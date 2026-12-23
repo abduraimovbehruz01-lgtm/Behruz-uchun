@@ -1,0 +1,25 @@
+{% extends "admin/base.html" %}
+{% block admin %}
+<h1>To‘lovlar</h1>
+<div class="actions">
+  {% for k, v in [('', 'Hammasi'), ('pending', 'Kutilmoqda'), ('paid', 'To‘langan'), ('expired', 'Muddati o‘tgan'), ('cancelled', 'Bekor')] %}
+  <a class="btn sm {{ '' if holat == k else 'soft' }}" href="/admin/tolovlar?holat={{ k }}">{{ v }}</a>
+  {% endfor %}
+</div>
+<section class="panel">{% include "admin/_orders_table.html" %}</section>
+
+<section class="panel" style="display:flex;flex-direction:column;gap:12px">
+  <h2>Bank xabarini qo‘lda tekshirish</h2>
+  <p class="sub small" style="margin:0">Bank SMS yoki bank botidagi «kartaga pul tushdi» xabarini shu yerga joylang — sayt summani topib, mos buyurtmani avtomatik tasdiqlaydi. (Yoki xabarni botga forward qiling.)</p>
+  <form method="post" action="/admin/bank-test" style="display:flex;flex-direction:column;gap:10px">
+    <label class="sr" for="matn">Bank xabari</label>
+    <textarea id="matn" name="matn" required placeholder="Masalan: Popolnenie: 50 137.00 UZS, karta *1234…"></textarea>
+    <button class="btn" style="align-self:flex-start">Tekshirish</button>
+  </form>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2>Bank xabarlari jurnali</h2></div>
+  {% include "admin/_bank_table.html" %}
+</section>
+{% endblock %}

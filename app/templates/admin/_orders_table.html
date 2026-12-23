@@ -1,0 +1,26 @@
+{% if orders %}
+<div class="tbl"><table>
+  <thead><tr><th>#</th><th>Foydalanuvchi</th><th>Paket</th><th>Summa</th><th>Usul</th><th>Holat</th><th>Vaqt</th><th>Amal</th></tr></thead>
+  <tbody>
+  {% for o in orders %}
+  <tr>
+    <td>{{ o.id }}</td>
+    <td>{{ o.user.display }}{% if o.user.username %} <span class="muted small">@{{ o.user.username }}</span>{% endif %}</td>
+    <td>{{ o.coins }}{% if o.bonus %}+{{ o.bonus }}{% endif %}</td>
+    <td><b>{{ fmt_sum(o.amount) }}</b></td>
+    <td>{{ 'Karta' if o.method == 'card' else 'Admin' }}</td>
+    <td class="st-{{ o.status }}">{{ {'pending':'Kutilmoqda','paid':'To‘langan','expired':'Muddati o‘tdi','cancelled':'Bekor','rejected':'Rad etildi'}[o.status] }}</td>
+    <td class="small muted">{{ ago(o.created) }}</td>
+    <td style="white-space:nowrap">
+      {% if o.status != 'paid' %}
+      <form method="post" action="/admin/tolov/{{ o.id }}/tasdiq" style="display:inline"><button class="btn sm">Tasdiqlash</button></form>
+      {% endif %}
+      {% if o.status == 'pending' %}
+      <form method="post" action="/admin/tolov/{{ o.id }}/rad" style="display:inline"><button class="btn sm ghost">Rad</button></form>
+      {% endif %}
+    </td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% else %}<p class="muted" style="margin:0">Hozircha yo‘q.</p>{% endif %}

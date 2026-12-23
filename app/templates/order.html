@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% block title %}To‘lov #{{ o.id }} — {{ site_name }}{% endblock %}
+{% block body %}
+<main class="wrap" style="max-width:620px">
+  <div id="wait" class="{{ '' if o.status == 'pending' else 'hidden' }}" style="display:flex;flex-direction:column;gap:14px">
+    <h1>To‘lov #{{ o.id }}</h1>
+    <p class="sub" style="margin:0">Paket: <b>{{ o.coins }}{% if o.bonus %} + {{ o.bonus }} bonus{% endif %} tanga</b></p>
+    {% if o.method == 'card' %}
+    <div class="paybox">
+      <span class="small muted">Karta raqami</span>
+      <span class="bignum" style="color:var(--text);font-size:22px" id="card">{{ config.PAY_CARD_NUMBER }}</span>
+      <span class="small muted">{{ config.PAY_CARD_OWNER }}</span>
+      <button class="btn sm ghost" type="button" style="align-self:flex-start" data-copy="{{ config.PAY_CARD_NUMBER|replace(' ', '') }}">Karta raqamini nusxalash</button>
+    </div>
+    <div class="paybox warn">
+      <span class="small" style="color:#E9C98A">AYNAN shu summani o‘tkazing</span>
+      <span class="bignum">{{ fmt_sum(o.amount) }}</span>
+      <span class="small" style="color:#E9C98A">Oxirgi raqamlar ({{ o.amount - o.price }}) to‘lovingizni avtomatik tanib olish uchun. Boshqa summa o‘tkazsangiz, tanga avtomatik tushmaydi.</span>
+      <button class="btn sm ghost" type="button" style="align-self:flex-start" data-copy="{{ o.amount }}">Summani nusxalash</button>
+    </div>
+    <div style="display:flex;align-items:center;gap:10px" class="sub"><span class="coin" style="width:10px;height:10px"></span>To‘lov kutilmoqda · <span id="left">{{ left // 60 }}:{{ '%02d' % (left % 60) }}</span> qoldi</div>
+    {% else %}
+    <div class="paybox">
+      <p style="margin:0" class="sub">Adminga yozing va buyurtma raqamini ayting: <b>#{{ o.id }}</b>, summa: <b>{{ fmt_sum(o.amount) }}</b>. Admin to‘lovni tasdiqlagach tangalar hisobingizga tushadi.</p>
+      <a class="btn" style="align-self:flex-start" href="https://t.me/{{ config.PAY_ADMIN_USERNAME }}?text={{ ('Salom! Buyurtma #' ~ o.id ~ ', ' ~ o.amount ~ " so'm")|urlencode }}" target="_blank" rel="noopener">Adminga yozish</a>
+    </div>
+    {% endif %}
+    <form method="post" action="/tanga/buyurtma/{{ o.id }}/bekor"><button class="btn ghost">Bekor qilish</button></form>
+  </div>
+
+  <div id="done" class="{{ '' if o.status == 'paid' else 'hidden' }} panel" style="display:flex;flex-direction:column;gap:12px;align-items:flex-start">
+    <span class="eyebrow" style="color:var(--ok)">To‘lov qabul qilindi</span>
+    <h1>+{{ o.coins + o.bonus }} tanga</h1>
+    <p class="sub" style="margin:0">Tangalar hisobingizga qo‘shildi. Balans: <b id="bal">{{ user.balance }}</b> tanga.</p>
+    <a class="btn big" href="/">O‘qishga qaytish</a>
+  </div>
+
+  <div id="gone" class="{{ '' if o.status in ('expired', 'cancelled', 'rejected') else 'hidden' }} panel" style="display:flex;flex-direction:column;gap:12px;align-items:flex-start">
+    <h2>Buyurtma {{ 'muddati tugadi' if o.status == 'expired' else 'bekor qilindi' }}</h2>
+    <p class="sub" style="margin:0">Agar pul o‘tkazgan bo‘lsangiz, adminga yozing — tekshirib tangani qo‘shib beradi.</p>
+    <a class="btn" href="/tanga">Yangi buyurtma</a>
+  </div>
+</main>
+{% endblock %}
+{% block scripts %}
+<script>
+document.querySelectorAll('[data-copy]').forEach(function(b){
+  b.addEventListener('click', function(){ navigator.clipboard.writeText(b.dataset.copy); b.textContent = 'Nusxalandi ✓'; });
+});
+{% if o.status == 'pending' %}
+(function(){
+  var left = {{ left }}, el = document.getElementById('left');
+  setInterval(function(){ if (left > 0) left--; if (el) el.textContent = Math.floor(left/60) + ':' + String(left%60).padStart(2,'0'); }, 1000);
+  var iv = setInterval(function(){
+    fetch('/api/buyurtma/{{ o.id }}').then(function(r){return r.json()}).then(function(j){
+      if (j.status === 'paid') { clearInterval(iv); document.getElementById('wait').classList.add('hidden'); document.getElementById('bal').textContent = j.balance; document.getElementById('done').classList.remove('hidden'); }
+      else if (j.status !== 'pending') { clearInterval(iv); document.getElementById('wait').classList.add('hidden'); document.getElementById('gone').classList.remove('hidden'); }
+    }).catch(function(){});
+  }, 4000);
+})();
+{% endif %}
+</script>
+{% endblock %}

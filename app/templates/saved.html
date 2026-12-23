@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% from "macros.html" import mcard with context %}
+{% block title %}Saqlanganlar — {{ site_name }}{% endblock %}
+{% block body %}
+<main class="wrap">
+  <h1>Saqlanganlar</h1>
+  {% if items %}
+  <div class="grid">{% for m in items %}{{ mcard(m) }}{% endfor %}</div>
+  {% else %}
+  <div class="panel"><p class="sub" style="margin:0">Hali hech narsa saqlamadingiz. Asar sahifasida «Saqlash» tugmasini bosing — yangi bob chiqqanda Telegram’ga xabar keladi.</p></div>
+  {% endif %}
+</main>
+{% endblock %}

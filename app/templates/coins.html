@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block title %}Tanga sotib olish — {{ site_name }}{% endblock %}
+{% block body %}
+<main class="wrap">
+  {% if kam %}<div class="notice">Bobni ochish uchun tanga yetmadi. Quyidan paket tanlang.</div>{% endif %}
+  <div class="panel" style="display:flex;flex-wrap:wrap;gap:16px;justify-content:space-between;align-items:center">
+    <div><span class="muted">Balansingiz</span><div class="bignum">{{ user.balance if user else 0 }} tanga</div></div>
+    <p class="sub" style="margin:0;max-width:520px">O‘zingizga istagan tanga miqdorini tanlang va qulay usulda tez hamda xavfsiz to‘lovni amalga oshiring!</p>
+  </div>
+
+  <form method="post" action="/tanga/buyurtma" class="cols">
+    <section class="main" style="display:flex;flex-direction:column;gap:16px">
+      <h1>Tanga sotib olish</h1>
+      <div class="packs" role="radiogroup" aria-label="Paket">
+        {% for p in packs %}
+        <label class="pack {{ 'on' if p.best }}">
+          <input class="sr" type="radio" name="paket" value="{{ p.i }}" {{ 'checked' if p.best }}>
+          {% if p.best %}<span class="best">ENG FOYDALI</span>{% endif %}
+          <span class="num">{{ p.coins }}</span>
+          <span class="muted">ta tanga</span>
+          <span class="bonus">{% if p.bonus %}Bonus: +{{ p.bonus }} tanga{% endif %}</span>
+          <span class="price">{{ fmt_sum(p.price) }}</span>
+        </label>
+        {% endfor %}
+      </div>
+      <div class="cols" style="gap:16px;margin-top:8px">
+        <div class="panel" style="flex:1 1 280px">
+          <h2 style="font-size:17px;margin-bottom:10px">Tangalarni qanday sotib olish mumkin?</h2>
+          <ol class="steps">
+            <li>Tanga miqdorlaridan birini tanlang va «Karta orqali to‘lash» tugmasini bosing</li>
+            <li>Ko‘rsatilgan kartaga AYNAN ko‘rsatilgan summani bank ilovasi orqali o‘tkazing</li>
+            <li>Pul tushishi bilan tangalar hisobingizga o‘zi qo‘shiladi</li>
+            <li>Tangalar yordamida istalgan qulflangan bobni oching</li>
+          </ol>
+        </div>
+        <div class="panel" style="flex:1 1 280px">
+          <h2 style="font-size:17px;margin-bottom:10px">Tanga nimaga kerak?</h2>
+          <ol class="steps">
+            <li>Tanga — saytdagi ichki pul birligi, uni bir marta sotib olasiz</li>
+            <li>Yangi chiqqan qulflangan boblarni tanga bilan ochasiz</li>
+            <li>Ochilgan bob hisobingizda doimiy qoladi</li>
+          </ol>
+        </div>
+      </div>
+    </section>
+    <aside class="side panel" style="display:flex;flex-direction:column;gap:12px">
+      <h2>To‘lov usuli</h2>
+      <label class="method"><input type="radio" name="usul" value="card" checked>
+        <span style="display:flex;flex-direction:column"><b>Karta orqali</b><span class="small muted">Avtomatik to‘lov · Uzcard / Humo / Visa</span></span></label>
+      {% if config.PAY_ADMIN_USERNAME %}
+      <label class="method"><input type="radio" name="usul" value="admin">
+        <span style="display:flex;flex-direction:column"><b>Telegram admin</b><span class="small muted">Admin bilan yozishib</span></span></label>
+      {% endif %}
+      {% if user %}
+      <button class="btn big" type="submit">Karta orqali to‘lash</button>
+      {% else %}
+      <a class="btn big" href="/kirish?keyin=/tanga">Kirish va to‘lash</a>
+      {% endif %}
+      <p class="small muted" style="margin:0">Tangalar hisobingizda muddatsiz turadi.</p>
+    </aside>
+  </form>
+</main>
+{% endblock %}
+{% block scripts %}
+<script>
+document.querySelectorAll('.pack input').forEach(function(i){
+  i.addEventListener('change', function(){ document.querySelectorAll('.pack').forEach(function(p){ p.classList.toggle('on', p.contains(i) && i.checked); }); });
+});
+document.querySelectorAll('input[name=usul]').forEach(function(r){
+  r.addEventListener('change', function(){ var b=document.querySelector('aside button[type=submit]'); if(b) b.textContent = r.value==='card' ? 'Karta orqali to‘lash' : 'Admin bilan yozishish'; });
+});
+</script>
+{% endblock %}

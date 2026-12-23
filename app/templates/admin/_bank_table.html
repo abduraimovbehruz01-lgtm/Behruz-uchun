@@ -1,0 +1,12 @@
+{% if bank %}
+<div class="tbl"><table>
+  <thead><tr><th>Vaqt</th><th>Xabar</th><th>Summa</th><th>Natija</th></tr></thead>
+  <tbody>
+  {% for b in bank %}
+  <tr><td class="small muted" style="white-space:nowrap">{{ ago(b.created) }}</td><td class="small">{{ b.text[:160] }}</td>
+      <td>{{ fmt_sum(b.amount) if b.amount else '—' }}</td>
+      <td class="{{ 'st-paid' if b.order_id else 'muted' }}">{{ b.result }}{% if b.order_id %} (#{{ b.order_id }}){% endif %}</td></tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% else %}<p class="muted" style="margin:0">Hali bank xabari kelmagan.</p>{% endif %}

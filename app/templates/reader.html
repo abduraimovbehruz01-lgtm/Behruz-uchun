@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% block title %}{{ m.title }} — Bob {{ ch.number }} o‘zbek tilida | {{ site_name }}{% endblock %}
+{% block header %}
+<header class="rbar" id="rbar">
+  <div class="wrap">
+    <a class="btn soft" href="/manga/{{ m.slug }}" aria-label="Asar sahifasiga qaytish" style="width:44px;padding:0">
+      <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 18l-6-6 6-6"/></svg></a>
+    <div style="flex:1;min-width:140px">
+      <b style="display:block;font-size:15px">{{ m.title }}</b>
+      <span class="small muted">Bob {{ ch.number }}{% if ch.title %} · {{ ch.title }}{% endif %}{% if pages %} · {{ pages|length }} sahifa{% endif %}</span>
+    </div>
+    <label class="sr" for="chsel">Bobni tanlash</label>
+    <select id="chsel" class="chsel" onchange="location.href='/oqish/{{ m.slug }}/'+this.value">
+      {% for c in all_ch %}<option value="{{ c.number }}" {{ 'selected' if c.id == ch.id }}>Bob {{ c.number }}{% if c.price and c.id not in owned %} 🔒{% endif %}</option>{% endfor %}
+    </select>
+    {% if prev %}<a class="btn ghost" href="/oqish/{{ m.slug }}/{{ prev.number }}">←</a>{% endif %}
+    {% if nxt %}<a class="btn" href="/oqish/{{ m.slug }}/{{ nxt.number }}">Bob {{ nxt.number }} →</a>{% endif %}
+  </div>
+  <div class="prog"><i id="prog"></i></div>
+</header>
+{% endblock %}
+{% block body %}
+{% if unlocked %}
+<div class="pages" id="pages">
+  {% for p in pages %}<img src="/sahifa/{{ p.id }}" alt="Sahifa {{ loop.index }}" {% if loop.index > 3 %}loading="lazy"{% endif %} decoding="async">{% endfor %}
+</div>
+<div class="rnav">
+  {% if prev %}<a class="btn big ghost" href="/oqish/{{ m.slug }}/{{ prev.number }}">← Bob {{ prev.number }}</a>{% endif %}
+  <a class="btn big soft" href="/manga/{{ m.slug }}">Boblar ro‘yxati</a>
+  {% if nxt %}<a class="btn big" href="/oqish/{{ m.slug }}/{{ nxt.number }}">Bob {{ nxt.number }} →</a>{% endif %}
+</div>
+{% else %}
+<div class="wrap">
+  <div class="lockcard">
+    <span class="eyebrow" style="display:flex;align-items:center;gap:8px"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>Bu bob qulflangan</span>
+    <h2 style="font-size:24px">Bob {{ ch.number }} ni {{ ch.price }} tanga bilan oching</h2>
+    {% if user %}
+      <p class="sub" style="margin:0">Balansingiz: <b>{{ user.balance }} tanga</b>. Ochilgan bob hisobingizda doimiy qoladi.</p>
+      <div class="actions">
+        {% if user.balance >= ch.price %}
+        <form method="post" action="/oqish/{{ m.slug }}/{{ ch.number }}/ochish"><button class="btn big">{{ ch.price }} tanga bilan ochish</button></form>
+        {% endif %}
+        <a class="btn big {{ 'ghost' if user.balance >= ch.price }}" href="/tanga">Tanga sotib olish</a>
+      </div>
+    {% else %}
+      <p class="sub" style="margin:0">Bobni ochish uchun avval kiring.</p>
+      <a class="btn big" style="align-self:flex-start" href="/kirish?keyin=/oqish/{{ m.slug }}/{{ ch.number }}">Telegram orqali kirish</a>
+    {% endif %}
+  </div>
+</div>
+{% endif %}
+{% endblock %}
+{% block footer %}{% endblock %}
+{% block scripts %}
+<script>
+(function(){
+  var bar = document.getElementById('rbar'), prog = document.getElementById('prog'), last = 0;
+  var key = 'pos:{{ m.slug }}:{{ ch.number }}';
+  try { var y = +localStorage.getItem(key); if (y) setTimeout(function(){ scrollTo(0, y); }, 300); } catch(e){}
+  var t;
+  addEventListener('scroll', function(){
+    var y = scrollY, h = document.documentElement.scrollHeight - innerHeight;
+    prog.style.width = (h > 0 ? Math.min(100, y / h * 100) : 0) + '%';
+    bar.classList.toggle('hide', y > last && y > 200); last = y;
+    clearTimeout(t); t = setTimeout(function(){ try { localStorage.setItem(key, y); } catch(e){} }, 400);
+  }, {passive:true});
+  document.addEventListener('keydown', function(e){
+    if (e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT') return;
+    {% if prev %}if (e.key === 'ArrowLeft') location.href = '/oqish/{{ m.slug }}/{{ prev.number }}';{% endif %}
+    {% if nxt %}if (e.key === 'ArrowRight') location.href = '/oqish/{{ m.slug }}/{{ nxt.number }}';{% endif %}
+  });
+})();
+</script>
+{% endblock %}

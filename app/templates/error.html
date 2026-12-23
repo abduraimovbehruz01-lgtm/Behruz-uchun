@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}{{ code }} — {{ site_name }}{% endblock %}
+{% block body %}
+<main class="wrap" style="max-width:560px;min-height:50vh;justify-content:center">
+  <span class="bignum">{{ code }}</span>
+  <h1 style="font-size:24px">{{ text }}</h1>
+  <a class="btn" href="/" style="align-self:flex-start">Bosh sahifaga</a>
+</main>
+{% endblock %}

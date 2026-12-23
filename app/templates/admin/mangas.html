@@ -1,0 +1,22 @@
+{% extends "admin/base.html" %}
+{% block admin %}
+<div class="panel-head" style="margin:0"><h1>Asarlar</h1><a class="btn" href="/admin/asar/yangi">+ Yangi asar</a></div>
+<form class="search" style="max-width:420px"><label class="sr" for="aq">Qidirish</label><input id="aq" name="q" type="search" value="{{ q }}" placeholder="Asar nomi…"></form>
+<section class="panel">
+{% if items %}
+<div class="tbl"><table>
+  <thead><tr><th></th><th>Nomi</th><th>Turi</th><th>Boblar</th><th>Ko‘rishlar</th><th>Reyting</th><th></th></tr></thead>
+  <tbody>
+  {% for m in items %}
+  <tr>
+    <td style="width:52px"><div class="cover" style="width:40px">{% if m.cover %}<img src="{{ media_url(m.cover) }}" alt="">{% endif %}</div></td>
+    <td><a href="/admin/asar/{{ m.id }}" style="color:var(--text);font-weight:600">{{ m.title }}</a>{% if m.featured %} <span class="badge free">Karusel</span>{% endif %}{% if m.pick %} <span class="badge lock">Tanlov</span>{% endif %}</td>
+    <td>{{ m.kind }}</td><td>{{ m.chapter_count }}</td><td>{{ m.views }}</td><td>{{ m.rating or '—' }}</td>
+    <td><a class="btn sm soft" href="/admin/asar/{{ m.id }}">Boblar / tahrirlash</a></td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% else %}<p class="muted" style="margin:0">Hali asar yo‘q. «Yangi asar» tugmasini bosing.</p>{% endif %}
+</section>
+{% endblock %}

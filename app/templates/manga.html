@@ -1,0 +1,95 @@
+{% extends "base.html" %}
+{% from "macros.html" import mcard with context %}
+{% block title %}{{ m.title }} o‘zbek tilida — {{ m.kind }} o‘zbekcha o‘qish | {{ site_name }}{% endblock %}
+{% block desc %}«{{ m.title }}» {{ m.kind|lower }}sini o‘zbek tilida {{ site_name }}’da o‘qing. {{ m.description[:120] }}{% endblock %}
+{% block body %}
+<main class="wrap">
+  <section class="mhead">
+    <div class="cover">{% if m.cover %}<img src="{{ media_url(m.cover) }}" alt="{{ m.title }} muqovasi">{% else %}<div class="ph" style="font-size:26px">{{ m.title }}</div>{% endif %}</div>
+    <div class="info">
+      <span class="muted">{{ m.kind }} · {{ m.status }}{% if m.genres %} · {{ m.genres }}{% endif %}</span>
+      <h1>{{ m.title }}</h1>
+      <p class="muted" style="margin:0">{{ m.kind }} oʻzbek tilida</p>
+      <div class="stats">
+        <div><b style="color:var(--acc)">{{ m.rating or '—' }}</b><span>Reyting</span></div>
+        <div><b>{{ m.chapter_count }}</b><span>Boblar</span></div>
+        <div><b>{{ saves }}</b><span>Saqlagan</span></div>
+        <div><b>{{ m.views }}</b><span>Ko‘rishlar</span></div>
+      </div>
+      <div class="actions">
+        {% if chapters %}
+          {% set first = chapters|sort(attribute='number')|first %}
+          <a class="btn big" href="/oqish/{{ m.slug }}/{{ first.number }}">O‘qishni boshlash</a>
+        {% endif %}
+        <form method="post" action="/manga/{{ m.slug }}/saqlash"><button class="btn big ghost" type="submit">{{ '✓ Saqlangan' if saved else 'Saqlash' }}</button></form>
+        <button class="btn big ghost" type="button" id="share">Ulashish</button>
+        {% if m.video_url %}<a class="btn big ghost" href="{{ m.video_url }}" target="_blank" rel="noopener">▶ Video</a>{% endif %}
+      </div>
+      {% if m.description %}<p class="desc">{{ m.description }}</p>{% endif %}
+      {% if user %}
+      <form method="post" action="/manga/{{ m.slug }}/baho" style="display:flex;flex-direction:column;gap:8px">
+        <span class="small muted">Sizning bahoyingiz</span>
+        <div class="rating-form">{% for i in range(1, 11) %}<button name="baho" value="{{ i }}" class="{{ 'on' if my_rating == i }}" aria-label="{{ i }} ball">{{ i }}</button>{% endfor %}</div>
+      </form>
+      {% endif %}
+    </div>
+  </section>
+
+  <section style="display:flex;flex-direction:column;gap:14px">
+    <div class="panel-head" style="margin:0">
+      <h2>{{ chapters|length }} ta bob</h2>
+      <a class="btn sm soft" href="?tartib={{ 'eski' if tartib == 'yangi' else 'yangi' }}">{{ 'Eskidan' if tartib == 'yangi' else 'Yangidan' }}</a>
+    </div>
+    <div class="chgrid">
+      {% for c in chapters %}
+      <a class="ch" href="/oqish/{{ m.slug }}/{{ c.number }}">
+        <span><b style="font-weight:600">Bob {{ c.number }}</b>{% if c.title %} <span class="muted">· {{ c.title }}</span>{% endif %}<br><span class="small muted">{{ c.created.strftime('%d.%m.%y') }}</span></span>
+        {% if c.price and c.id not in owned %}<span class="badge lock"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>{{ c.price }} tanga</span>
+        {% elif c.price %}<span class="badge free">Ochilgan</span>
+        {% else %}<span class="badge free">Bepul</span>{% endif %}
+      </a>
+      {% else %}<p class="sub">Boblar tez orada qo‘shiladi.</p>{% endfor %}
+    </div>
+  </section>
+
+  <section id="izohlar" style="display:flex;flex-direction:column;gap:14px;max-width:800px">
+    <h2>Izohlar ({{ comments|length }})</h2>
+    {% if user %}
+    <form method="post" action="/manga/{{ m.slug }}/izoh" style="display:flex;flex-direction:column;gap:10px">
+      <label>Izohingiz<textarea name="matn" maxlength="2000" required placeholder="Fikringizni yozing…"></textarea></label>
+      <button class="btn" style="align-self:flex-start">Yuborish</button>
+    </form>
+    {% else %}
+    <p class="sub">Izoh yozish uchun <a href="/kirish?keyin=/manga/{{ m.slug }}">kiring</a>.</p>
+    {% endif %}
+    {% for c in comments %}
+    <div class="cmt">
+      <div class="ava">{{ (c.user.display or '?')[:1] }}</div>
+      <div style="flex:1;min-width:0">
+        <b class="small">{{ c.user.display }}</b> <span class="small muted">· {{ ago(c.created) }}</span>
+        <p style="margin:4px 0 0;white-space:pre-line" class="sub">{{ c.text }}</p>
+      </div>
+      {% if user and (user.id == c.user_id or user.is_admin) %}
+      <form method="post" action="/izoh/{{ c.id }}/ochirish"><button class="btn sm danger" aria-label="Izohni o‘chirish">✕</button></form>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </section>
+
+  {% if similar %}
+  <section class="panel">
+    <div class="panel-head"><h2>O‘xshash asarlar</h2></div>
+    <div class="grid">{% for s in similar %}{{ mcard(s) }}{% endfor %}</div>
+  </section>
+  {% endif %}
+</main>
+{% endblock %}
+{% block scripts %}
+<script>
+document.getElementById('share').addEventListener('click', function(){
+  var url = location.href.split('?')[0];
+  if (navigator.share) navigator.share({title: document.title, url: url}).catch(function(){});
+  else { navigator.clipboard.writeText(url); this.textContent = 'Havola nusxalandi'; }
+});
+</script>
+{% endblock %}

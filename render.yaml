@@ -1,0 +1,32 @@
+services:
+  - type: web
+    name: ozbekcha-mangalar
+    runtime: python
+    plan: free              # sinov uchun; doimiy ishlashi uchun: starter
+    region: frankfurt
+    branch: manga-sayt
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1 --proxy-headers --forwarded-allow-ips="*"
+    healthCheckPath: /robots.txt
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.8"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: ozbekcha-mangalar-db
+          property: connectionString
+      - key: SECRET_KEY
+        generateValue: true
+      - key: PAYMENT_WEBHOOK_SECRET
+        generateValue: true
+      - key: DATA_DIR
+        value: /tmp/data
+      - key: BOT_USERNAME
+        value: uzbekchamangalarbot
+      # BOT_TOKEN, ADMIN_IDS, STORAGE_CHAT_ID, PAY_CARD_NUMBER, PAY_CARD_OWNER,
+      # PAY_ADMIN_USERNAME: Render -> Environment bo'limida egasi qo'lda kiritadi
+
+databases:
+  - name: ozbekcha-mangalar-db
+    plan: free              # doimiy: basic-256mb
+    region: frankfurt

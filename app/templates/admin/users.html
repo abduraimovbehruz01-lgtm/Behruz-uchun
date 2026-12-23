@@ -1,0 +1,26 @@
+{% extends "admin/base.html" %}
+{% block admin %}
+<h1>Foydalanuvchilar</h1>
+<form class="search" style="max-width:420px"><label class="sr" for="uq">Qidirish</label><input id="uq" name="q" type="search" value="{{ q }}" placeholder="Ism, @username yoki Telegram ID"></form>
+<section class="panel">
+<div class="tbl"><table>
+  <thead><tr><th>ID</th><th>Ism</th><th>Telegram</th><th>Balans</th><th>Ro‘yxatdan</th><th>Tanga qo‘shish / ayirish</th><th></th></tr></thead>
+  <tbody>
+  {% for u in users %}
+  <tr>
+    <td>{{ u.id }}</td>
+    <td>{{ u.display }}{% if u.is_admin %} <span class="badge lock">admin</span>{% endif %}{% if u.is_blocked %} <span class="badge" style="color:var(--danger)">bloklangan</span>{% endif %}</td>
+    <td class="small">{% if u.username %}@{{ u.username }}{% endif %} <span class="muted">{{ u.tg_id or '' }}</span></td>
+    <td><b>{{ u.balance }}</b></td>
+    <td class="small muted">{{ u.created.strftime('%d.%m.%y') }}</td>
+    <td><form method="post" action="/admin/foydalanuvchi/{{ u.id }}/tanga" style="display:flex;gap:6px">
+      <label class="sr" for="c{{ u.id }}">Miqdor</label><input id="c{{ u.id }}" type="number" name="miqdor" value="10" style="width:90px;padding:6px 8px">
+      <button class="btn sm soft">Qo‘llash</button></form></td>
+    <td>{% if not u.is_admin %}<form method="post" action="/admin/foydalanuvchi/{{ u.id }}/blok"><button class="btn sm {{ 'ghost' if u.is_blocked else 'danger' }}">{{ 'Blokdan chiqarish' if u.is_blocked else 'Bloklash' }}</button></form>{% endif %}</td>
+  </tr>
+  {% else %}<tr><td colspan="7" class="muted">Topilmadi.</td></tr>{% endfor %}
+  </tbody>
+</table></div>
+</section>
+<p class="small muted">Manfiy son yozsangiz (masalan -10), balansdan ayiriladi.</p>
+{% endblock %}

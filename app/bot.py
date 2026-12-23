@@ -1,0 +1,172 @@
+"""Telegram bot: saytga kirish, balans, tanga, yangi bob xabarlari, bank xabarlarini qabul qilish."""
+import asyncio
+import logging
+
+from aiogram import Bot, Dispatcher, F
+from aiogram.filters import CommandObject, CommandStart, Command
+from aiogram.types import (InlineKeyboardButton, InlineKeyboardMarkup, Message,
+                           WebAppInfo)
+from sqlalchemy import select
+
+from . import config, payments
+from .db import Bookmark, LoginToken, SessionLocal, User
+
+log = logging.getLogger("bot")
+
+bot: Bot | None = Bot(config.BOT_TOKEN) if config.BOT_TOKEN else None
+dp = Dispatcher()
+
+
+def _site_button(text="Saytni ochish", path="/"):
+    url = config.SITE_URL + path
+    if url.startswith("https://"):
+        return InlineKeyboardButton(text=text, web_app=WebAppInfo(url=url))
+    return InlineKeyboardButton(text=text, url=url)
+
+
+def _url_button(text, path):
+    return InlineKeyboardButton(text=text, url=config.SITE_URL + path)
+
+
+def main_menu():
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [_site_button("📖 Saytni ochish")],
+        [InlineKeyboardButton(text="💰 Balansim", callback_data="balance"),
+         _url_button("🪙 Tanga sotib olish", "/tanga")],
+    ])
+
+
+def upsert_user(db, tg_user) -> User:
+    u = db.scalar(select(User).where(User.tg_id == tg_user.id))
+    name = " ".join(x for x in [tg_user.first_name, tg_user.last_name] if x)[:120]
+    if not u:
+        u = User(tg_id=tg_user.id, name=name, username=tg_user.username or "")
+        db.add(u)
+    else:
+        u.name = name or u.name
+        u.username = tg_user.username or u.username
+    db.commit()
+    return u
+
+
+@dp.message(CommandStart())
+async def start(msg: Message, command: CommandObject):
+    arg = (command.args or "").strip()
+    with SessionLocal() as db:
+        user = upsert_user(db, msg.from_user)
+        if arg.startswith("login_"):
+            tok = db.get(LoginToken, arg[6:])
+            if tok and tok.user_id is None:
+                tok.user_id = user.id
+                db.commit()
+                await msg.answer(
+                    f"✅ Saytga kirdingiz, {user.name or 'do‘stim'}!\n\nBrauzerga qayting — sahifa o‘zi yangilanadi.",
+                    reply_markup=InlineKeyboardMarkup(inline_keyboard=[[_url_button("Saytga qaytish", "/")]]))
+                return
+            await msg.answer("Bu kirish havolasi eskirgan. Saytda «Kirish» tugmasini qaytadan bosing.")
+            return
+        await msg.answer(
+            f"Salom! <b>{config.SITE_NAME}</b>ga xush kelibsiz.\n\n"
+            "Manga, manhva va manhualarni o‘zbek tilida o‘qing. Saqlagan asarlaringizda yangi bob chiqsa, "
+            "shu yerga xabar keladi.",
+            parse_mode="HTML", reply_markup=main_menu())
+
+
+@dp.callback_query(F.data == "balance")
+async def balance_cb(cb):
+    with SessionLocal() as db:
+        user = upsert_user(db, cb.from_user)
+        await cb.message.answer(f"💰 Balansingiz: <b>{user.balance} tanga</b>", parse_mode="HTML",
+                                reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                                    [_url_button("🪙 Tanga sotib olish", "/tanga")]]))
+    await cb.answer()
+
+
+@dp.message(Command("balans"))
+async def balance_cmd(msg: Message):
+    with SessionLocal() as db:
+        user = upsert_user(db, msg.from_user)
+    await msg.answer(f"💰 Balansingiz: <b>{user.balance} tanga</b>", parse_mode="HTML")
+
+
+@dp.message(Command("id"))
+async def my_id(msg: Message):
+    await msg.answer(f"Sizning Telegram ID: <code>{msg.from_user.id}</code>\nChat ID: <code>{msg.chat.id}</code>",
+                     parse_mode="HTML")
+
+
+@dp.channel_post(Command("id"))
+async def channel_id(msg: Message):
+    await msg.answer(f"Kanal ID: <code>{msg.chat.id}</code>\nBuni STORAGE_CHAT_ID ga yozing.", parse_mode="HTML")
+
+
+@dp.message(F.forward_origin)
+async def forwarded(msg: Message):
+    """Admin bank xabarini botga forward qilsa — to'lov sifatida tekshiriladi."""
+    if msg.from_user.id not in config.ADMIN_IDS:
+        return
+    text = msg.text or msg.caption or ""
+    with SessionLocal() as db:
+        result, order = payments.handle_bank_text(db, text)
+    if order:
+        await msg.answer(f"✅ To'lov topildi: buyurtma #{order.id}, {payments.fmt_sum(order.amount)}")
+        await notify_paid(order)
+    else:
+        await msg.answer(f"ℹ️ {result}")
+
+
+async def notify_paid(order):
+    if not bot:
+        return
+    with SessionLocal() as db:
+        u = db.get(User, order.user_id)
+        if not u or not u.tg_id:
+            return
+        try:
+            await bot.send_message(u.tg_id,
+                                   f"✅ To'lov qabul qilindi!\n+{order.coins + order.bonus} tanga qo'shildi.\n"
+                                   f"Balans: <b>{u.balance} tanga</b>", parse_mode="HTML",
+                                   reply_markup=InlineKeyboardMarkup(inline_keyboard=[[_site_button("📖 O'qishni davom ettirish")]]))
+        except Exception as e:  # foydalanuvchi botni bloklagan bo'lishi mumkin
+            log.warning("notify_paid: %s", e)
+
+
+async def notify_new_chapter(manga_id: int, manga_title: str, slug: str, number: int):
+    if not bot:
+        return
+    with SessionLocal() as db:
+        ids = list(db.scalars(select(User.tg_id).join(Bookmark, Bookmark.user_id == User.id)
+                              .where(Bookmark.manga_id == manga_id, User.tg_id.is_not(None))))
+    kb = InlineKeyboardMarkup(inline_keyboard=[[_url_button("📖 O'qish", f"/oqish/{slug}/{number}")]])
+    for tg in ids:
+        try:
+            await bot.send_message(tg, f"🔥 Yangi bob chiqdi!\n<b>{manga_title}</b> — Bob {number}",
+                                   parse_mode="HTML", reply_markup=kb)
+        except Exception as e:
+            log.info("new chapter notify %s: %s", tg, e)
+        await asyncio.sleep(0.05)
+
+
+def schedule(coro):
+    """Sinxron koddan bot vazifasini ishga tushirish."""
+    if not bot or _loop is None:
+        coro.close()
+        return
+    asyncio.run_coroutine_threadsafe(coro, _loop)
+
+
+_loop = None
+
+
+async def run():
+    global _loop
+    _loop = asyncio.get_running_loop()
+    if not bot:
+        log.warning("BOT_TOKEN berilmagan — bot ishlamaydi")
+        return
+    await bot.delete_webhook(drop_pending_updates=False)
+    me = await bot.get_me()
+    if not config.BOT_USERNAME:
+        config.BOT_USERNAME = me.username
+    log.info("Bot ishga tushdi: @%s", me.username)
+    await dp.start_polling(bot, handle_signals=False)

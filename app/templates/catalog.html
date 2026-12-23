@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% from "macros.html" import mcard with context %}
+{% block title %}Katalog — {{ site_name }}{% endblock %}
+{% block body %}
+<main class="wrap">
+  <h1>Katalog</h1>
+  <form class="panel row" action="/katalog" style="align-items:flex-end">
+    <label>Nomi<input type="search" name="q" value="{{ q }}" placeholder="Asar nomi"></label>
+    <label>Janr<select name="janr"><option value="">Barchasi</option>{% for g in genres %}<option {{ 'selected' if g == janr }}>{{ g }}</option>{% endfor %}</select></label>
+    <label>Turi<select name="tur"><option value="">Barchasi</option>{% for k in kinds %}<option {{ 'selected' if k == tur }}>{{ k }}</option>{% endfor %}</select></label>
+    <label>Tartib<select name="tartib">
+      <option value="yangi" {{ 'selected' if tartib == 'yangi' }}>Yangilangan</option>
+      <option value="mashhur" {{ 'selected' if tartib == 'mashhur' }}>Mashhur</option>
+      <option value="nom" {{ 'selected' if tartib == 'nom' }}>Nomi bo‘yicha</option></select></label>
+    <button class="btn" type="submit" style="flex:0 0 auto">Qidirish</button>
+  </form>
+  {% if items %}
+  <div class="grid">{% for m in items %}{{ mcard(m) }}{% endfor %}</div>
+  {% else %}
+  <p class="sub">Hech narsa topilmadi.</p>
+  {% endif %}
+</main>
+{% endblock %}

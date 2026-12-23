@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Kirish — {{ site_name }}{% endblock %}
+{% block body %}
+<main class="wrap" style="max-width:560px">
+  <div class="panel" style="display:flex;flex-direction:column;gap:16px;align-items:flex-start;padding:28px">
+    <h1>Kirish</h1>
+    <p class="sub" style="margin:0">Telegram orqali bir tugma bilan kiring — parol kerak emas. Telegram’da bot ochiladi, u yerda «Start» tugmasini bosing va shu sahifaga qayting.</p>
+    {% if bot_username %}
+    <a class="btn big" href="https://t.me/{{ bot_username }}?start=login_{{ token }}" target="_blank" rel="noopener">
+      <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 4L3 11l6 2 2 6 3-4 5 4z"/></svg>
+      Telegram orqali kirish</a>
+    <p class="small muted" id="st" style="margin:0">Kutilmoqda…</p>
+    {% else %}
+    <div class="notice">Bot hali ulanmagan (BOT_TOKEN sozlanmagan).</div>
+    {% endif %}
+    {% if config.DEV_LOGIN %}<a class="btn ghost" href="/dev-kirish">Sinov uchun kirish (faqat lokal)</a>{% endif %}
+  </div>
+</main>
+{% endblock %}
+{% block scripts %}
+<script>
+(function(){
+  var iv = setInterval(function(){
+    fetch('/api/kirish/{{ token }}').then(function(r){return r.json()}).then(function(j){
+      if (j.ok) { clearInterval(iv); location.href = {{ keyin|tojson }}; }
+      else if (j.expired) { clearInterval(iv); document.getElementById('st').textContent = 'Havola eskirdi. Sahifani yangilang.'; }
+    }).catch(function(){});
+  }, 2500);
+})();
+</script>
+{% endblock %}

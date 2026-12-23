@@ -1,0 +1,108 @@
+{% extends "base.html" %}
+{% from "macros.html" import mcard with context %}
+{% block body %}
+{% if hero %}
+<section class="hero" aria-label="Tanlangan asarlar">
+  <div class="hero-row">
+    {% for m in hero %}
+    <a class="hero-card" href="/manga/{{ m.slug }}">
+      {% if m.cover %}<img src="{{ media_url(m.cover) }}" alt="" {% if not loop.first %}loading="lazy"{% endif %}>{% endif %}
+      {% if m.rating %}<span class="rate">★ {{ m.rating }}</span>{% endif %}
+      <span class="t">{{ m.title }}</span>
+    </a>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+<main class="wrap">
+  {% if not popular %}
+  <div class="panel"><h2>Hali asar qo‘shilmagan</h2><p class="sub">Admin paneldan birinchi asarni qo‘shing.</p></div>
+  {% endif %}
+
+  {% if popular %}
+  <section class="panel">
+    <div class="panel-head"><h2>Mashhur asarlar</h2><a class="btn sm" href="/katalog?tartib=mashhur">Barchasi</a></div>
+    <div class="grid">{% for m in popular %}{{ mcard(m) }}{% endfor %}</div>
+  </section>
+  {% endif %}
+
+  {% if videos %}
+  <section class="panel">
+    <div class="panel-head"><h2>Mashhur videolar</h2><a class="btn sm" href="/videolar">Barchasi</a></div>
+    <div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(200px,1fr))">{% for m in videos %}{{ mcard(m, True) }}{% endfor %}</div>
+  </section>
+  {% endif %}
+
+  <div class="cols">
+    <section class="main">
+      <div class="panel-head"><h2>So‘nggi yangilanishlar</h2></div>
+      <div class="upd">
+        {% for m in updated %}
+        <div class="upd-item">
+          <a class="cover" href="/manga/{{ m.slug }}" aria-label="{{ m.title }}">{% if m.cover %}<img src="{{ media_url(m.cover) }}" alt="" loading="lazy">{% else %}<div class="ph"></div>{% endif %}</a>
+          <div class="body">
+            <a href="/manga/{{ m.slug }}" style="color:var(--text);font-weight:700">{{ m.title }}</a>
+            {% for c in last[m.id] %}
+            <a class="chrow" href="/oqish/{{ m.slug }}/{{ c.number }}"><span>Bob {{ c.number }}{% if c.price %} 🔒{% endif %}</span><span class="muted">{{ ago(c.created) }}</span></a>
+            {% endfor %}
+            {% if m.video_url %}<a class="small" href="{{ m.video_url }}" target="_blank" rel="noopener" style="font-weight:600">▶ Videoni tomosha qilish</a>{% endif %}
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+      {% if pages > 1 %}
+      <nav class="pager" aria-label="Sahifalar">
+        {% for i in range(1, pages + 1) %}
+          {% if i == page %}<span class="on">{{ i }}</span>
+          {% elif i == 1 or i == pages or (i - page)|abs <= 1 %}<a href="/?sahifa={{ i }}">{{ i }}</a>
+          {% elif (i - page)|abs == 2 %}<span>…</span>{% endif %}
+        {% endfor %}
+      </nav>
+      {% endif %}
+    </section>
+
+    <aside class="side panel">
+      <div class="panel-head"><h2>Reytinglar</h2></div>
+      <div class="tabs" role="tablist">
+        <button type="button" class="on" data-tab="haftalik">Haftalik</button>
+        <button type="button" data-tab="oylik">Oylik</button>
+        <button type="button" data-tab="hammasi">Hammasi</button>
+      </div>
+      {% for key, list in ranks.items() %}
+      <ol class="rank {{ '' if key == 'haftalik' else 'hidden' }}" data-list="{{ key }}">
+        {% for m in list %}
+        <li><a href="/manga/{{ m.slug }}">
+          <span class="n">{{ loop.index }}</span>
+          <span class="cover">{% if m.cover %}<img src="{{ media_url(m.cover) }}" alt="" loading="lazy">{% endif %}</span>
+          <span class="info"><b>{{ m.title }}</b><span>{{ m.genre_list[:3]|join(', ') }}</span></span>
+          {% if m.rating %}<span class="small" style="color:var(--acc);font-weight:700">{{ m.rating }}</span>{% endif %}
+        </a></li>
+        {% endfor %}
+      </ol>
+      {% endfor %}
+    </aside>
+  </div>
+
+  {% if pick %}
+  <section class="pickbox">
+    <a class="cover" href="/manga/{{ pick.slug }}">{% if pick.cover %}<img src="{{ media_url(pick.cover) }}" alt="" loading="lazy">{% else %}<div class="ph">{{ pick.title }}</div>{% endif %}</a>
+    <div style="flex:999 1 320px;display:flex;flex-direction:column;gap:10px">
+      <span class="eyebrow">Oʻzbekcha Mangalar tanlovi</span>
+      <h2 style="font-size:28px;font-weight:800">{{ pick.title }}</h2>
+      <p class="sub" style="margin:0">{{ pick.description[:260] }}{% if pick.description|length > 260 %}…{% endif %}</p>
+      <a class="btn big" style="align-self:flex-start" href="/manga/{{ pick.slug }}">O‘qishni boshlash</a>
+    </div>
+  </section>
+  {% endif %}
+</main>
+{% endblock %}
+{% block scripts %}
+<script>
+document.querySelectorAll('.tabs button').forEach(function(b){
+  b.addEventListener('click', function(){
+    document.querySelectorAll('.tabs button').forEach(function(x){x.classList.toggle('on', x===b)});
+    document.querySelectorAll('.rank').forEach(function(l){l.classList.toggle('hidden', l.dataset.list!==b.dataset.tab)});
+  });
+});
+</script>
+{% endblock %}

@@ -1,0 +1,23 @@
+{% extends "admin/base.html" %}
+{% block admin %}
+<h1>Boshqaruv</h1>
+<div class="kpis">
+  <div class="kpi"><span class="small muted">Bugungi tushum</span><b>{{ fmt_sum(stats.income) }}</b></div>
+  <div class="kpi"><span class="small muted">30 kunlik tushum</span><b>{{ fmt_sum(stats.month) }}</b></div>
+  <div class="kpi"><span class="small muted">Bugun sotilgan tanga</span><b>{{ stats.coins }}</b></div>
+  <div class="kpi"><span class="small muted">Yangi foydalanuvchilar (bugun)</span><b>{{ stats.new_users }}</b></div>
+  <div class="kpi"><span class="small muted">Jami foydalanuvchilar</span><b>{{ stats.users }}</b></div>
+  <div class="kpi"><span class="small muted">Kutilayotgan to‘lovlar</span><b style="color:var(--acc)">{{ stats.pending }}</b></div>
+</div>
+{% if not config.PAYMENT_WEBHOOK_SECRET %}
+<div class="notice">Avtomatik to‘lov hali sozlanmagan: PAYMENT_WEBHOOK_SECRET berilmagan. Hozircha to‘lovlarni «To‘lovlar» bo‘limida qo‘lda tasdiqlang.</div>
+{% endif %}
+<section class="panel">
+  <div class="panel-head"><h2>Kutilayotgan to‘lovlar</h2><a href="/admin/tolovlar">Hammasi →</a></div>
+  {% include "admin/_orders_table.html" %}
+</section>
+<section class="panel">
+  <div class="panel-head"><h2>So‘nggi bank xabarlari</h2></div>
+  {% include "admin/_bank_table.html" %}
+</section>
+{% endblock %}

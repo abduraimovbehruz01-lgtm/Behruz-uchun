@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Admin — {{ site_name }}{% endblock %}
+{% block header %}{% endblock %}
+{% block footer %}{% endblock %}
+{% block body %}
+<div class="admin">
+  <nav class="side" aria-label="Admin menyu">
+    <a class="brand" href="/" style="padding:0 12px 16px;font-size:18px">Oʻzbekcha <span>Mangalar</span></a>
+    <a href="/admin" class="{{ 'on' if tab == 'home' }}">Boshqaruv</a>
+    <a href="/admin/asarlar" class="{{ 'on' if tab == 'mangas' }}">Asarlar va boblar</a>
+    <a href="/admin/asar/yangi">+ Yangi asar</a>
+    <a href="/admin/tolovlar" class="{{ 'on' if tab == 'orders' }}">To‘lovlar</a>
+    <a href="/admin/foydalanuvchilar" class="{{ 'on' if tab == 'users' }}">Foydalanuvchilar</a>
+    <a href="/">← Saytga</a>
+  </nav>
+  <div class="content">{% block admin %}{% endblock %}</div>
+</div>
+{% endblock %}
