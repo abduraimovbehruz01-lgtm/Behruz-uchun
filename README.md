@@ -16,7 +16,7 @@ Telegram bot: kinoni yuborasiz → bot 1 daqiqalik o‘zbekcha hikoya matnini yo
 
 Matnni o‘zgartirmoqchi bo‘lsangiz, yangi matnni yozib yuborasiz. «🔄 Boshqa matn» tugmasi boshqa variant yozdiradi. Yangi ovoz yuborsangiz, video qaytadan yig‘iladi.
 
-Buyruqlar: `/start`, `/ovozla`, `/bekor`, `/musiqa`, `/janr`, `/uzunlik`, `/manga`, `/4k`, `/kod`, `/ovoz`.
+Buyruqlar: `/start`, `/dublaj`, `/ovozla`, `/bekor`, `/musiqa`, `/janr`, `/uzunlik`, `/manga`, `/4k`, `/kod`, `/ovoz`.
 
 ## Matnni ovozga aylantirish (`/ovozla`)
 
@@ -35,6 +35,18 @@ Qanday ishlaydi:
 - Tezlikni o‘zgartirish limitni sarflamaydi: tayyor ovoz ffmpeg bilan tezlashtiriladi (ohang o‘zgarmaydi). Balandlik −16 LUFS ga keltiriladi, mp3 160 kbit/s.
 - Hikoya-video («🗣 Gemini ovozida o‘qit») va manga-video («🗣 Gemini bilan o‘qit») ham shu sozlamalar bilan o‘qitiladi (ohang «Oddiy» bo‘lsa — «Hikoyachi»); butun matn bitta so‘rovda, gaplar ovozga keyin Gemini bilan moslanadi.
 - Yangi kod bilan birinchi ishga tushganda bot bitta qisqa so‘rov bilan ovozni tekshiradi (logda «Gemini ovoz sinovi ✅»), natija saqlanadi va qayta ishga tushganda takrorlanmaydi.
+
+## O‘zbekcha dublaj (`/dublaj`)
+
+`/dublaj` ni bosib video yuboring, videoga «dublaj» deb izoh yozing yoki videoga reply qilib `/dublaj` yozing. Kod: `dublaj.py`.
+
+1. Gemini videoni ko‘rib-eshitib personajlarni (jinsi, yoshi, xarakteri), gaplarni vaqti bilan, o‘zbekcha tarjimani va musiqa joylarini topadi. 150 MB dan katta videoning faqat ovozi yuboriladi.
+2. Tarjima va tanlangan ovozlar ko‘rsatiladi. Gapni tuzatish: `3. Yangi gap`; ovozni almashtirish — personaj tugmasi.
+3. «✅ Dublaj qilish» — har ovozga bitta so‘rov (gaplar orasida `<long pause>`), keyin pauzalar bo‘yicha kesiladi. Joyiga sig‘magan gap 1,4 martagacha tezlashtiriladi.
+4. Tovush: faqat musiqa joylari qoladi, asl gaplar o‘chadi. Stereo videoda gap ostidagi musiqa yon kanaldan (L−R) davom ettiriladi; u yerda ham gap eshitilsa yoki video mono bo‘lsa — gap paytida asl tovush jim bo‘ladi.
+5. Tasvir qayta kodlanmaydi (H.264/HEVC). O‘qilgan ovozlar 6 soat saqlanadi: tuzatishdan keyin faqat o‘zgargan ovoz qayta so‘raladi.
+
+Sozlamalar: `DUB_MAX_SEC` (300), `DUB_MAX_VOICES` (6), `DUB_MAX_SPEED` (1.4), `DUB_UPLOAD_MB` (150).
 
 ## Video sifati
 

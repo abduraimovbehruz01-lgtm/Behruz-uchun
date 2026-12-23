@@ -25,6 +25,7 @@ from aiogram.types import (BotCommand, CallbackQuery, FSInputFile, InlineKeyboar
                            InlineKeyboardMarkup, Message)
 from aiogram.webhook.aiohttp_server import SimpleRequestHandler, setup_application
 
+import dublaj
 import eleven
 import gemini
 import kodyozuv
@@ -1914,6 +1915,12 @@ async def ask_audio(job, a, m, voice_ok):
 
 # ---------------- Xabarlar ----------------
 
+# O'zbekcha dublaj (/dublaj): handlerlari eng birinchi, faqat /dublaj bosilgan yoki videoga «dublaj» yozilgan bo'lsa ishlaydi
+dublaj.setup(bot=bot, dp=dp, allowed=allowed, gemini_err=gemini_err, work_dir=WORK_DIR, max_bytes=MAX_BYTES, gem=gem,
+             http=lambda: HTTP, key=GEMINI_API_KEY, heavy=HEAVY, active=UP_ACTIVE, Status=Status,
+             download=lambda *a: download_any(*a),   # quyiroqda aniqlangan
+             mark_busy=mark_busy, clear_busy=clear_busy, send_result=send_result)
+
 # Matnni ovozga aylantirish (/ovozla, Gemini TTS): handlerlari hammasidan OLDIN, faqat ovoz rejimi yoqiq bo'lsa ishlaydi
 ovozbot.setup(bot=bot, dp=dp, allowed=allowed, short_err=short_err, work_dir=WORK_DIR, music=music,
               http=lambda: HTTP, key=GEMINI_API_KEY)
@@ -1943,9 +1950,11 @@ WELCOME = (
        if SPOKEN_END and ASK_CODE else "") +
     "🗣 Matnni ovozga aylantirish: /ovozla — matn yuborasiz, Gemini o‘zbekcha o‘qib, mp3 qaytaradi (ovoz, ohang va "
     "tezlikni tanlaysiz).\n"
+    "🎙 O‘zbekcha dublaj: /dublaj — video yuborasiz, gaplarni o‘zbekchaga o‘girib, har personajga mos ovoz beraman; "
+    "asl gaplar o‘chadi, musiqa qoladi.\n"
     "📖 Manga-video: /manga — manga sahifalarini yuborasiz, men panellarni qirqaman, Gemini har panelga "
     "o‘zbekcha matn yozadi va subtitrli vertikal video yasayman.\n\n"
-    "Buyruqlar: /ovozla — matnni ovozga aylantirish, /4k (yoki /sifat) — videoni 4K qilish, /manga — manga-video, "
+    "Buyruqlar: /dublaj — videoni o‘zbekcha dublaj qilish, /ovozla — matnni ovozga aylantirish, /4k (yoki /sifat) — videoni 4K qilish, /manga — manga-video, "
     "/uzunlik — video uzunligi, /musiqa — qo‘shiqlar ro‘yxati, "
     "/janr — qo‘shiq janrini to‘g‘rilash, "
     + ("/kod 125 — kodni o‘zgartirish, " if ASK_CODE else "") +
@@ -2849,6 +2858,7 @@ async def on_startup():
         await bot.set_my_commands([c for c in [
             BotCommand(command="start", description="Yo‘riqnoma"),
             BotCommand(command="ovozla", description="Matnni o‘zbekcha ovozga aylantirish (Gemini)"),
+            BotCommand(command="dublaj", description="Videoni o‘zbekcha dublaj qilish"),
             BotCommand(command="sifat", description="Videoni 4K qilish (/4k)"),
             BotCommand(command="manga", description="Manga sahifalaridan video yasash"),
             BotCommand(command="bekor", description="Joriy ishni to‘xtatish"),
@@ -2918,6 +2928,9 @@ async def on_startup():
                     if nima == "4K qilish":
                         await bot.send_message(oid, "⚠️ Server qayta ishga tushdi, shuning uchun 4K qilish to‘xtab qoldi. "
                                                     "Videoni qaytadan yuboring va /4k ni bosing.")
+                    elif nima == "Dublaj":
+                        await bot.send_message(oid, "⚠️ Server qayta ishga tushdi, shuning uchun dublaj to‘xtab qoldi. "
+                                                    "/dublaj ni bosib, videoni qaytadan yuboring.")
                     else:
                         await bot.send_message(oid, f"⚠️ Server qayta ishga tushdi, shuning uchun «{esc(nima)}» to‘xtab "
                                                     "qoldi.\n«🔁 Davom ettirish» ni bosing — kino qayta yuklanadi va ish "
