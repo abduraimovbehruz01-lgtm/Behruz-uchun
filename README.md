@@ -18,6 +18,16 @@ Matnni o‘zgartirmoqchi bo‘lsangiz, yangi matnni yozib yuborasiz. «🔄 Bosh
 
 Buyruqlar: `/start`, `/dublaj`, `/ovozla`, `/bekor`, `/musiqa`, `/janr`, `/uzunlik`, `/manga`, `/4k`, `/kod`, `/ovoz`.
 
+## Boshqalarga pullik ochish (`/admin`)
+
+Kod: `pullik.py`. Standart holatda bot shaxsiy: `/admin` → «🔓 Boshqalarga ochish» bosilmaguncha hech narsa o‘zgarmaydi.
+
+- Boshqalar faqat kinodan video yasaydi: hikoya, oddiy video, Gemini ovozi, 9:16, o‘z musiqasi. Har birini panelda yoqib-o‘chirsa bo‘ladi. 4K, manga, dublaj, `/ovozla` — faqat egasiga (`OWNER_IDS`).
+- 1 jeton = 1 tayyor video. Jeton kino yuborilganda band qilinadi, video yetib borganda sarflanadi, xatoda qaytadi. 9:16 va qo‘shiq almashtirish bepul.
+- To‘lov: mijoz kartaga o‘tkazib chek yuboradi, admin «✅ Tasdiqlash» ni bosadi. Har ochiq buyurtmaning summasi boshqacha, takror yuborilgan chek belgilanadi.
+- Panel: foydalanuvchilar, hisobot, cheklar, reklama, funksiyalar, bir vaqtdagi kinolar soni. Buyruqlar: `/karta`, `/narx`, `/sinov`, `/aloqa`, `/jeton`, `/admin_qosh`, `/admin_olish`, `/tiklash`.
+- Baza egasining chatidagi «pullik_baza.json» xabarida, har kuni «zaxira_….json» nusxasi keladi.
+
 ## Matnni ovozga aylantirish (`/ovozla`)
 
 Matnni o‘zbekcha ovozga aylantiradi — Gemini 3.8 Flash TTS (130 ta til, o‘zbek tili ham bor). Kod: `ovoz.py` (Gemini so‘rovi, raqamlar, bo‘laklash), `ovozbot.py` (Telegram qismi).

@@ -33,6 +33,7 @@ import mangabot
 import music
 import ovoz
 import ovozbot
+import pullik
 import video
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -49,6 +50,8 @@ GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "").strip() or None
 ELEVEN_ON = os.environ.get("ELEVEN_ON", "0") == "1"
 ELEVEN_KEY = os.environ.get("ELEVEN_API_KEY", "").strip() if ELEVEN_ON else ""
 OWNER_IDS = {int(x) for x in re.findall(r"\d+", os.environ.get("OWNER_IDS", ""))}
+_own = re.findall(r"\d+", os.environ.get("OWNER_IDS", ""))
+MAIN_OWNER = int(_own[0]) if _own else 0   # cheklar va mijozlar bazasi shu odamga boradi
 WATERMARK = os.environ.get("WATERMARK", "").strip()  # videodagi qo'shimcha yozuv (standart: yo'q)
 if WATERMARK.lower() in ("-", "0", "off", "none", "yoq", "yo'q", "yo‘q"):
     WATERMARK = ""
@@ -279,6 +282,10 @@ class Status:
 
 
 def allowed(uid):
+    return pullik.allowed(uid)   # egasi yoki (bot boshqalarga ochilgan bo'lsa) mijoz
+
+
+def owner_only(uid):
     return not OWNER_IDS or uid in OWNER_IDS
 
 
@@ -542,6 +549,7 @@ async def code_overlay(job, st=None):
         return {}
     if not job.code and not job.code_skipped:
         job.code_wait = True
+        pullik.leave(job)   # kod kutilayotganda navbat boshqalarga o'tadi
         try:
             if job.asking != "name":   # nom hali so'ralayotgan bo'lsa — kod savoli undan keyin o'zi keladi
                 await ask_code(job)
@@ -674,6 +682,8 @@ async def resume_job(uid, chat_id):
     meta = lib.get("job") or {}
     if not meta.get("msg_id"):
         return await bot.send_message(chat_id, "Davom ettiradigan ish topilmadi. Kinoni qaytadan yuboring 🎬")
+    if not await pullik.kino_ok(uid, JOBS.get(uid)):
+        return
     old = JOBS.pop(uid, None)
     if old:
         await drop_job(old)
@@ -705,6 +715,7 @@ async def resume_job(uid, chat_id):
         else:
             update_spoken_end(job, keep_custom=True)
     JOBS[uid] = job
+    pullik.kino_take(job)
     sm = await bot.send_message(chat_id, f"🔁 Davom ettiryapman: kinoni qaytadan yuklab olyapman ({human_mb(job.size)})…")
     job.status = Status(chat_id, sm.message_id)
     job.task = asyncio.create_task(analyse(job))
@@ -712,6 +723,7 @@ async def resume_job(uid, chat_id):
 
 
 async def drop_job(job):
+    pullik.dropped(job)
     if job.task and not job.task.done():
         job.task.cancel()
     shutil.rmtree(job.dir, ignore_errors=True)
@@ -795,6 +807,7 @@ async def analyse(job):
     gemini.NOTIFY.set(st.soon)
     try:
         await mark_busy(job, "kino tahlili")
+        await pullik.enter(job, st)
         if not job.movie:
             await st.set("⬇️ Yuklab olinmoqda…", force=True)
             path = await download_movie(job)
@@ -814,7 +827,8 @@ async def analyse(job):
             log.info("ovoz ajratildi: %d bo'lak, %.0fs", len(job.chunks), time.time() - t0)
         # oddiy video so'ralgan bo'lsa nomni uzoq kutmaymiz (5 daqiqadan keyin fayl nomi olinadi)
         t_wait = time.time()
-        await wait_for(lambda: job.name or (job.want == "plain" and time.time() - t_wait > 300), 1800)
+        await wait_for(lambda: job.name or (job.want == "plain" and time.time() - t_wait > 300),
+                       1800 if owner_only(job.uid) else 300)   # mijoz navbatdagi o'rinni uzoq band qilmasin
         if not job.name:
             job.name = os.path.splitext(job.file_name)[0]
         if not job.moments:
@@ -865,6 +879,7 @@ async def analyse(job):
         raise
     except Exception as e:
         log.exception("analyse xato")
+        pullik.failed(job)
         await st.set(f"❌ Xatolik: {gemini_err(e)}", force=True)
         rows = [[("🔁 Qayta urinish", "retry")]]
         if job.movie and job.moments and not job.script:
@@ -873,8 +888,9 @@ async def analyse(job):
                     "«🎵 Oddiy video» yasating.")
         else:
             text = "Qayta urinib ko‘rasizmi?"
-        await bot.send_message(job.chat_id, text, reply_markup=kb(*rows))
+        await bot.send_message(job.chat_id, text, reply_markup=kb(*pullik.rows(job.uid, rows)))
     finally:
+        pullik.leave(job)
         await clear_busy(job.chat_id)
 
 
@@ -899,10 +915,12 @@ async def send_script(job):
         rows.insert(0, [("🤖 ElevenLabs ovozida o‘qit", "tts")])
     if GEMINI_API_KEY:
         rows.insert(0, [("🗣 Gemini ovozida o‘qit", "gtts")])
-    await bot.send_message(job.chat_id, text, reply_markup=kb(*rows))
+    await bot.send_message(job.chat_id, text, reply_markup=kb(*pullik.rows(job.uid, rows)))
 
 
 async def regen(job):
+    if job.script and not await pullik.regen_ok(job):
+        return
     st = Status(job.chat_id, (await bot.send_message(job.chat_id, "✍️ Yangi matn yozilmoqda…")).message_id)
     gemini.NOTIFY.set(st.soon)
     try:
@@ -923,6 +941,9 @@ async def regen(job):
 # ---------------- 2-bosqich: ovoz kelgach videoni yig'ish ----------------
 
 async def render(job):
+    if not await pullik.video_start(job):
+        job.busy = None
+        return
     job.busy = "render"
     job.mode = "story"
     vlen = await video.audio_duration(job.voice)
@@ -1004,6 +1025,7 @@ async def render(job):
         raise
     except Exception as e:
         log.exception("render xato")
+        pullik.failed(job)
         await st.set(f"❌ Video yig‘ishda xatolik: {short_err(e)}", force=True)
     finally:
         job.busy = None
@@ -1091,6 +1113,7 @@ async def finish(job, layout, st=None, caption=True):
         ready_out = out
         ids = await send_result(job, out, job.timing["total"], w, h, note, rows, st)
         delivered = True
+        pullik.video_done(job)
         remember_result(job, ids, "story")
         await st.delete()
         if caption:
@@ -1099,6 +1122,7 @@ async def finish(job, layout, st=None, caption=True):
         raise
     except Exception as e:
         log.exception("finish xato")
+        pullik.failed(job)
         net = isinstance(e, TelegramNetworkError)
         if st:
             await st.set("❌ Telegram bilan ulanish uzildi." if net else
@@ -1198,6 +1222,8 @@ async def refine_bounds(job, cand):
 async def plain_job(job, new=False):
     """Oddiy video: Gemini tanlagan eng qiziq sahna effektsiz kesiladi. Ovoz: qo'shiq doim bir xil balandlikda, faqat
     personajlar gapirganda biroz pasayadi; kinodan faqat personajlar ovozi qoladi (video.plain_voice_mix)."""
+    if not await pullik.video_start(job):
+        return
     job.busy = "plain"
     job.mode = "plain"
     p = job.plain
@@ -1268,6 +1294,7 @@ async def plain_job(job, new=False):
         raise
     except Exception as e:
         log.exception("oddiy video xato")
+        pullik.failed(job)
         await st.set(f"❌ Oddiy videoni yasashda xatolik: {gemini_err(e)}", force=True)
     finally:
         job.busy = None
@@ -1330,6 +1357,7 @@ async def finish_plain(job, layout, st=None, caption=True):
         ready_out = out
         ids = await send_result(job, out, p["total"], w, h, note, rows, st)
         delivered = True
+        pullik.video_done(job)
         remember_result(job, ids, "plain")
         await st.delete()
         if caption:
@@ -1338,6 +1366,7 @@ async def finish_plain(job, layout, st=None, caption=True):
         raise
     except Exception as e:
         log.exception("oddiy finish xato")
+        pullik.failed(job)
         net = isinstance(e, TelegramNetworkError)
         if st:
             await st.set("❌ Telegram bilan ulanish uzildi." if net else
@@ -1417,6 +1446,7 @@ async def send_result(job, out, total, w, h, note, rows, st=None):
     """Tayyor videoni yuboradi. 49 MB dan katta bo'lsa — MTProto orqali (2 GB gacha), izoh va tugmalar alohida
     xabarda. U ishlamasa — video 45 MB ga siqiladi va oddiy yo'l bilan yuboriladi (video baribir yetib boradi).
     Qaytaradi: yuborilgan xabarlar raqamlari (video va izoh) — ularga reply qilingan musiqani tanish uchun."""
+    rows = pullik.rows(job.chat_id, rows)
     name = os.path.basename(out)
     if os.path.getsize(out) > 49 * 1024 * 1024:
         if BIG is not None:
@@ -1479,6 +1509,14 @@ async def job_genre(job):
     return job.genres, job.mood
 
 
+async def song_lib(job):
+    """(ro'yxat, u kimniki): o'z qo'shig'i yo'q mijozga — egasining qo'shiqlari (admin panelda yoqilgan bo'lsa)."""
+    lib, cid = await music.load(bot, job.chat_id, WORK_DIR), job.chat_id
+    if not lib.get("songs") and not owner_only(job.uid) and pullik.on(job.uid, "qoshiq") and not lib.get("off"):
+        lib, cid = await music.load(bot, pullik.OWNER, WORK_DIR), pullik.OWNER
+    return lib, cid
+
+
 async def ensure_music(job, text=None):
     """Videoga qo'shiq tanlaydi: kino janriga mos va oxirgi videolarda ishlatilmaganlardan (kutubxona bo'sh yoki
     o'chirilgan bo'lsa — qo'shiqsiz). Bitta kinoning hamma variantlarida o'sha qo'shiq qoladi. Xato videoni to'xtatmaydi."""
@@ -1488,19 +1526,19 @@ async def ensure_music(job, text=None):
     if job.custom_music and os.path.exists(job.custom_music.get("path") or ""):
         return job.custom_music   # foydalanuvchi o'zi yuborgan musiqa — kutubxonadan tanlanmaydi
     try:
-        lib = await music.load(bot, job.chat_id, WORK_DIR)
-        if music.recovering(job.chat_id):
-            await music.wait_ready(job.chat_id, 600)
+        lib, cid = await song_lib(job)
+        if music.recovering(cid):
+            await music.wait_ready(cid, 600)
         if lib.get("_tmp"):
             job.music_why = "qo‘shiqlar ro‘yxatini hozir o‘qib bo‘lmadi (Telegram javob bermadi)"
             return None
-        if lib.get("off"):
+        if lib.get("off") and cid == job.chat_id:
             job.music_why = "musiqa o‘chirilgan — /musiqa → «🔊 Musiqani yoqish»"
             return None
         if not lib.get("songs"):
             job.music_why = "ro‘yxatda qo‘shiq yo‘q — qo‘shiq (mp3) faylini yuboring"
             return None
-        start_retag(job.chat_id, lib)
+        start_retag(cid, lib)
         song = music.find(lib, job.music_id) if job.music_id else None
         if song is None:
             genres, mood = await job_genre(job)
@@ -1513,12 +1551,12 @@ async def ensure_music(job, text=None):
             if song["id"] not in job.music_tried:
                 job.music_tried.append(song["id"])
             music.record_use(lib, song)
-            music.save_soon(bot, job.chat_id)
+            music.save_soon(bot, cid)
             log.info("qo'shiq: %s | kino janri: %s, kayfiyat: %s | qo'shiq janri: %s", song.get("name"),
                      ",".join(genres) or "?", mood or "?", ",".join(music.song_genres(song)) or "?")
         path = await music.fetch(bot, BIG, song, MUSIC_DIR)
         if await music.ensure_best(path, song, MUSIC_DIR):
-            music.save_soon(bot, job.chat_id)
+            music.save_soon(bot, cid)
         return {"path": path, "start": music.music_start(song), "name": song.get("name", "qo‘shiq"),
                 "desc": music.short_desc(song),
                 "gain_db": music.TARGET_RMS - float(song.get("rms", -20)), "rms": float(song.get("rms", -20))}
@@ -1765,12 +1803,16 @@ async def gemini_tts_job(job):
             job.task = asyncio.create_task(render(job))
     except ovoz.TTSError as e:
         job.busy = None
+        pullik.failed(job)
+        if e.per_day and not owner_only(job.uid):
+            await pullik.alert("tts", "⚠️ Gemini ovozining kunlik limiti tugadi, mijozlarga diktor ovozi berilmayapti.")
         log.warning("gemini ovoz xato: %s %s", e.status, e)
         await st.set(f"❌ Gemini ovoz: {esc(ovoz.friendly(e))}\n\n🎙 O‘zingiz o‘qib ovozli xabar yuborsangiz ham "
                      "bo‘ladi.", force=True)
     except Exception as e:
         job.busy = None
         log.exception("gemini ovoz xato")
+        pullik.failed(job)
         await st.set(f"❌ Ovoz yaratilmadi: {short_err(e)}", force=True)
 
 
@@ -1915,18 +1957,22 @@ async def ask_audio(job, a, m, voice_ok):
 
 # ---------------- Xabarlar ----------------
 
-# O'zbekcha dublaj (/dublaj): handlerlari eng birinchi, faqat /dublaj bosilgan yoki videoga «dublaj» yozilgan bo'lsa ishlaydi
-dublaj.setup(bot=bot, dp=dp, allowed=allowed, gemini_err=gemini_err, work_dir=WORK_DIR, max_bytes=MAX_BYTES, gem=gem,
+# Boshqalarga pullik ochish (jeton, chek, admin panel): handlerlari hammasidan oldin
+pullik.setup(bot=bot, dp=dp, owners=OWNER_IDS, main_owner=MAIN_OWNER, music=music, work_dir=WORK_DIR, jobs=JOBS,
+             http=lambda: HTTP, public_url=PUBLIC_URL, ovoz=ovoz, ovozbot=ovozbot)
+
+# O'zbekcha dublaj (/dublaj): handlerlari pullik'dan keyin birinchi, faqat /dublaj bosilgan yoki videoga «dublaj» yozilgan bo'lsa ishlaydi
+dublaj.setup(bot=bot, dp=dp, allowed=owner_only, gemini_err=gemini_err, work_dir=WORK_DIR, max_bytes=MAX_BYTES, gem=gem,
              http=lambda: HTTP, key=GEMINI_API_KEY, heavy=HEAVY, active=UP_ACTIVE, Status=Status,
              download=lambda *a: download_any(*a),   # quyiroqda aniqlangan
              mark_busy=mark_busy, clear_busy=clear_busy, send_result=send_result)
 
 # Matnni ovozga aylantirish (/ovozla, Gemini TTS): handlerlari hammasidan OLDIN, faqat ovoz rejimi yoqiq bo'lsa ishlaydi
-ovozbot.setup(bot=bot, dp=dp, allowed=allowed, short_err=short_err, work_dir=WORK_DIR, music=music,
+ovozbot.setup(bot=bot, dp=dp, allowed=owner_only, short_err=short_err, work_dir=WORK_DIR, music=music,
               http=lambda: HTTP, key=GEMINI_API_KEY)
 
 # Manga-video (/manga): handlerlari kino oqimidan OLDIN ro'yxatdan o'tadi, lekin faqat /manga seansi ochiq bo'lsagina ishlaydi
-mangabot.setup(bot=bot, dp=dp, allowed=allowed, short_err=short_err, work_dir=WORK_DIR, music_dir=MUSIC_DIR,
+mangabot.setup(bot=bot, dp=dp, allowed=owner_only, short_err=short_err, work_dir=WORK_DIR, music_dir=MUSIC_DIR,
                music=music, gem=gem, http=lambda: HTTP, heavy=HEAVY, big=BIG,
                eleven=eleven, gemini=gemini, eleven_key=ELEVEN_KEY, retag=start_retag,
                ovoz=ovozbot if GEMINI_API_KEY else None, ovoz_err=ovoz.TTSError, ovoz_friendly=ovoz.friendly)
@@ -2026,7 +2072,7 @@ async def cmd_code(m: Message, command: CommandObject):
 
 @dp.message(Command("4k", "sifat"))
 async def cmd_4k(m: Message):
-    if not allowed(m.from_user.id):
+    if not owner_only(m.from_user.id):
         return
     UP_WAIT[m.from_user.id] = time.time()
     await m.answer("🔼 <b>4K qilish</b>\nEndi videoni yuboring (fayl yoki video qilib, "
@@ -2136,7 +2182,7 @@ async def upscale_job(uid, chat_id, src=None, path=None, job=None):
 async def on_up4k(c: CallbackQuery):
     await c.answer()
     job = JOBS.get(c.from_user.id)
-    if not job or not allowed(c.from_user.id) or not (job.last_out and os.path.exists(job.last_out)):
+    if not job or not owner_only(c.from_user.id) or not (job.last_out and os.path.exists(job.last_out)):
         return await bot.send_message(c.from_user.id, "Bu video eskirgan. Uni qaytadan yuboring va /4k ni bosing 🎬")
     if job.busy or (job.task and not job.task.done()):
         return await bot.send_message(job.chat_id, "⏳ Hozir ishlayapman, biroz kuting…")
@@ -2174,7 +2220,7 @@ async def on_file(m: Message):
                  "name": (os.path.splitext(fname)[0] if getattr(media, "file_name", None) else "") or "Videodagi musiqa",
                  "user_caption": m.caption or ""}
             return await start_own_music(job, a, w["plain"], m.chat.id)
-    want4k = time.time() - UP_WAIT.get(m.from_user.id, 0) < 30 * 60 or caption4k
+    want4k = owner_only(m.from_user.id) and (time.time() - UP_WAIT.get(m.from_user.id, 0) < 30 * 60 or caption4k)
     if want4k:
         UP_WAIT.pop(m.from_user.id, None)
         src = SimpleNamespace(msg_id=m.message_id, file_id=media.file_id, size=size, name=fname)
@@ -2182,6 +2228,8 @@ async def on_file(m: Message):
         return
     if not GEMINI_API_KEY:
         return await m.answer("⚠️ Serverga GEMINI_API_KEY kiritilmagan.")
+    if not await pullik.kino_ok(m.from_user.id, JOBS.get(m.from_user.id)):
+        return
     old = JOBS.pop(m.from_user.id, None)
     if old:
         await drop_job(old)
@@ -2194,13 +2242,15 @@ async def on_file(m: Message):
         if code:
             job.code = clean_code(code)
     JOBS[job.uid] = job
+    pullik.kino_take(job)
     asyncio.create_task(remember_job(job))
     sm = await m.answer(f"🎬 Kino qabul qilindi ({human_mb(size)}). Yuklab olyapman…")
     job.status = Status(m.chat.id, sm.message_id)
     job.task = asyncio.create_task(analyse(job))
-    await m.answer("⚡ Faqat <b>oddiy video</b> kerakmi (kinoning eng qiziq sahnasi + qo‘shiq)? Tugmani bosing — "
-                   "matn yozilishini kutmasdan, kino tahlil qilinishi bilan o‘zim yasab yuboraman.",
-                   reply_markup=kb([("⚡ Oddiy video yasash", "want_plain")]))
+    if pullik.on(job.uid, "oddiy") and job.want != "plain":
+        await m.answer("⚡ Faqat <b>oddiy video</b> kerakmi (kinoning eng qiziq sahnasi + qo‘shiq)? Tugmani bosing — "
+                       "matn yozilishini kutmasdan, kino tahlil qilinishi bilan o‘zim yasab yuboraman.",
+                       reply_markup=kb([("⚡ Oddiy video yasash", "want_plain")]))
     await ask_next(job)
 
 
@@ -2371,7 +2421,7 @@ async def on_text(m: Message):
             return await m.answer("Server qayta ishga tushgani uchun avvalgi ish to‘xtab qolgan bo‘lishi mumkin. "
                                   f"«{esc(meta.get('name') or meta.get('file_name') or 'kino')}» bilan davom ettiraymi?",
                                   reply_markup=kb([("🔁 Davom ettirish", "resume")]))
-        mk = ovozbot.offer(m)
+        mk = ovozbot.offer(m) if owner_only(m.from_user.id) else None
         return await m.answer("Kinoni fayl qilib yuboring 🎬 (/start — yo‘riqnoma)"
                               + ("\n\n🗣 Yoki shu matnni o‘zbekcha ovozga aylantiraymi?" if mk else ""), reply_markup=mk)
     job.last = time.time()
@@ -2492,6 +2542,8 @@ async def on_gemini_tts(c: CallbackQuery):
     async with job.lock:
         if job.busy:
             return await bot.send_message(job.chat_id, "⏳ Hozir ishlayapman, biroz kuting…")
+        if not await pullik.video_start(job):   # ovoz limiti bekorga ketmasin — jeton oldindan tekshiriladi
+            return
         job.busy = "tts"
     asyncio.create_task(gemini_tts_job(job))
 
@@ -2633,7 +2685,7 @@ async def on_music_choice(c: CallbackQuery):
     elif action == "mback":
         job.no_music, job.music_id = False, None
     else:
-        lib = await music.load(bot, job.chat_id, WORK_DIR)
+        lib, cid = await song_lib(job)
         if job.music_id and job.music_id not in job.music_tried:
             job.music_tried.append(job.music_id)
         genres, mood = await job_genre(job)
@@ -2645,7 +2697,7 @@ async def on_music_choice(c: CallbackQuery):
             return await bot.send_message(job.chat_id, "Ro‘yxatda boshqa qo‘shiq yo‘q. Yangi qo‘shiq yuboring 🎵")
         music.record_use(lib, song)
         job.music_tried.append(song["id"])
-        music.save_soon(bot, job.chat_id)
+        music.save_soon(bot, cid)
         job.no_music, job.music_id = False, song["id"]
     if plain:
         job.plain["square"] = None
@@ -2755,7 +2807,7 @@ async def keepalive():
         now = time.time()
         try:
             for uid, job in list(JOBS.items()):
-                if now - job.last > 6 * 3600:
+                if now - job.last > pullik.idle_limit(uid):
                     JOBS.pop(uid, None)
                     await drop_job(job)
         except Exception as e:
@@ -2848,6 +2900,7 @@ async def on_startup():
     os.makedirs(WORK_DIR, exist_ok=True)
     HTTP = aiohttp.ClientSession()
     asyncio.create_task(keepalive())
+    pullik.start()
     await check_gemini()
     asyncio.create_task(tts_selftest())
     if ELEVEN_KEY:
@@ -2855,7 +2908,7 @@ async def on_startup():
         ELEVEN_STATUS = ("ishlaydi ✅ " if ok else "xato: ") + info
         log.info("ElevenLabs: %s", ELEVEN_STATUS)
     try:
-        await bot.set_my_commands([c for c in [
+        await pullik.set_commands([c for c in [
             BotCommand(command="start", description="Yo‘riqnoma"),
             BotCommand(command="ovozla", description="Matnni o‘zbekcha ovozga aylantirish (Gemini)"),
             BotCommand(command="dublaj", description="Videoni o‘zbekcha dublaj qilish"),
@@ -2961,6 +3014,10 @@ async def on_shutdown():
                 await asyncio.wait_for(music.save_now(bot, chat_id), 8)
         except Exception as e:
             log.warning("ish belgisi o'chirilmadi: %r", e)
+    try:
+        await pullik.stop()
+    except Exception as e:
+        log.warning("mijozlar bazasi oxirgi marta saqlanmadi: %r", e)
     if BIG:
         await BIG.close()
     if HTTP:
@@ -2968,7 +3025,7 @@ async def on_shutdown():
 
 
 async def health(_request):
-    return web.Response(text="ok")
+    return web.Response(text="ok", headers={"X-Nusxa": pullik.ME})
 
 
 def main():
