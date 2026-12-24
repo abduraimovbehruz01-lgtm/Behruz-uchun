@@ -6,7 +6,7 @@ Telegram bot: kinoni yuborasiz → bot 1 daqiqalik o‘zbekcha hikoya matnini yo
 
 1. Kinoni botga fayl qilib yuborasiz yoki kanaldan forward qilasiz (2 GB gacha).
 2. Bot kino nomini va kodini so‘raydi. Fayl izohiga `Nomi, 125` deb yozsangiz, so‘ramaydi.
-3. Gemini kinoning ovozini «eshitib», qahramonlarni, qisqacha mazmunni va muhim lahzalarni vaqti bilan topadi, so‘ng kinoni ko‘rmagan odam ham tushunadigan hikoya matnini yozadi (standart 2 daqiqa, `/uzunlik` bilan 1–3 daqiqa).
+3. Gemini kinoning ovozini «eshitib», qahramonlarni, qisqacha mazmunni va muhim lahzalarni vaqti bilan topadi, so‘ng kinoni ko‘rmagan odam ham tushunadigan hikoya matnini yozadi (standart 2,5 daqiqa, `/uzunlik` bilan 1–3 daqiqa).
 4. Hikoya eng qiziq joyida to‘xtaydi. Oxirida bot yoki kod aytilmaydi: kod butun video davomida pastda yoziladi (har kinoda boshqa uslubda — pastda «Videodagi kod yozuvi»).
 5. Siz matnni o‘qib, ovozli xabar yuborasiz. Har gapdan keyin bir lahza to‘xtasangiz, sahnalar aniqroq mos tushadi. Yoki matn tagidagi «🗣 Gemini ovozida o‘qit» tugmasini bosasiz — bot matnni o‘zi o‘qitadi (pastda «Matnni ovozga aylantirish»).
 6. Bot har gapga mos sahnalarni oladi: har biri ~2 soniya, boshida tezroq almashadi, sahna almashgan joydan boshlanadi.
@@ -169,7 +169,7 @@ PDF sahifalari rasmga aylantiriladi (300 sahifagacha). Juda uzun sahifalar (webt
 | `OWNER_IDS` | Botdan faqat shu Telegram ID lar foydalanadi (vergul bilan) | tavsiya |
 | `WATERMARK` | Kod ustidagi qo‘shimcha yozuv, masalan `BehruzFilm` (standart: yo‘q; `-` — o‘chirilgan) | yo‘q |
 | `VIDEO_SIZE` | Eng katta o‘lcham (standart 1080) | yo‘q |
-| `VIDEO_LEN` | Standart uzunlik, soniya (120) | yo‘q |
+| `VIDEO_LEN` | Standart uzunlik, soniya (150) | yo‘q |
 | `CODE_LABEL_KINO`, `CODE_LABEL_ANIME` | Kod qatori (standart «Kino kodi: {kod}», «Anime kodi: {kod}») | yo‘q |
 | `CAPTION_CODE` | `0` bo‘lsa, bot kod so‘ramaydi va tavsifga kod qo‘shmaydi (standart yoqilgan) | yo‘q |
 | `CODE_ON_VIDEO` | `0` bo‘lsa, kod videoga yozilmaydi — faqat tavsifda (standart: yoziladi, uslubi har kinoda boshqa) | yo‘q |

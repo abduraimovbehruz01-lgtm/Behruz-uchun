@@ -99,8 +99,8 @@ MAX_BYTES = int(float(os.environ.get("MAX_FILE_GB", "2")) * 1024 ** 3)
 DL_WORKERS = int(os.environ.get("DOWNLOAD_WORKERS", "6"))
 BOT_API_LIMIT = 20 * 1024 * 1024
 TAIL = 0.8  # oxirgi gapdan keyin video yana shuncha soniya davom etadi
-DEFAULT_LEN = int(os.environ.get("VIDEO_LEN", "120"))  # hikoya uzunligi (soniya), /uzunlik bilan o'zgaradi
-LEN_CHOICES = (60, 90, 120, 180)
+DEFAULT_LEN = int(os.environ.get("VIDEO_LEN", "150"))  # hikoya uzunligi (soniya), /uzunlik bilan o'zgaradi
+LEN_CHOICES = (60, 90, 120, 150, 180)
 VIDEO_EXT = re.compile(r"\.(mkv|mp4|avi|mov|m4v|webm|ts|wmv|flv|mpg|mpeg|3gp)$", re.I)
 
 bot = Bot(BOT_TOKEN or "0:none", default=DefaultBotProperties(parse_mode=ParseMode.HTML))
@@ -408,12 +408,12 @@ def end_note(job, end):
 
 
 async def write_checked(job):
-    """Matn yozdiradi; juda qisqa chiqsa (kerakligining 75% idan kam) — bir marta uzunroq qilib qayta yozdiradi."""
+    """Matn yozdiradi; juda qisqa chiqsa (kerakligining 85% idan kam) — bir marta uzunroq qilib qayta yozdiradi."""
     res = await gem.write_script(HTTP, job.name, job.duration, job.moments, job.variant, job.target_sec,
                                  job.summary, job.characters)
     words = sum(len((x.get("matn") or "").split()) for x in res.get("jumlalar") or [])
-    need = job.target_sec * 2.0
-    if words < 0.75 * need:
+    need = job.target_sec * gemini.WORDS_PER_SEC
+    if words < 0.85 * need:
         log.info("matn qisqa: %d so'z (kerak ~%d) — qayta yozdiriladi", words, need)
         try:
             res2 = await gem.write_script(HTTP, job.name, job.duration, job.moments, job.variant, job.target_sec,
@@ -1384,6 +1384,9 @@ async def finish_plain(job, layout, st=None, caption=True):
 async def get_len(chat_id):
     try:
         lib = await music.load(bot, chat_id, WORK_DIR)
+        if chat_id == MAIN_OWNER and not lib.get("uz_v") and not lib.get("_tmp"):
+            lib["uzunlik"], lib["uz_v"] = DEFAULT_LEN, 1   # 2026-12-24: egasi uzunroq matn so'radi (1 → 2,5 daqiqa)
+            music.save_soon(bot, chat_id)
         v = int(lib.get("uzunlik") or DEFAULT_LEN)
         return v if v in LEN_CHOICES else DEFAULT_LEN
     except Exception:

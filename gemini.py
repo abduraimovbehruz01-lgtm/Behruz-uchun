@@ -176,12 +176,15 @@ def scene_prompt(name, k, n, start, length):
     )
 
 
+WORDS_PER_SEC = 2.15   # diktor tezligi (o'lchangan: 113 so'z — 54 s, 220 so'z — 107 s)
+
+
 def script_prompt(name, duration, moments, variant=0, target_sec=120, summary="", characters=None, too_short=0):
     lines = "\n".join(
         f"{fmt_ts(m['t'])} — {m['voqea']}" + (" [KUCHLI]" if m.get("kuchli") else "") for m in moments
     )
     chars = "\n".join(f"- {c['ism']}: {c['kim']}" for c in (characters or [])[:25])
-    words = int(round(target_sec * 2.0))
+    words = int(round(target_sec * WORDS_PER_SEC))
     w_lo, w_hi = int(words * 0.9), int(words * 1.1)
     s_lo, s_hi = max(6, round(words / 14)), max(9, round(words / 10))
     extra = "\nWrite a NEW version that differs from earlier ones (another hook and wording)." if variant else ""
@@ -200,16 +203,30 @@ def script_prompt(name, duration, moments, variant=0, target_sec=120, summary=""
         f"with the ‘ sign) that a narrator will read aloud in about {int(target_sec)} seconds ({w_lo}–{w_hi} words "
         "in total).\n"
         "Rules:\n"
-        f"- {s_lo}–{s_hi} sentences, each 6–18 words, easy to read aloud.\n"
-        "- Sentence 1 is a strong hook that makes the viewer keep watching (an intriguing question, a shocking fact, "
-        "or the most gripping moment).\n"
+        f"- {s_lo}–{s_hi} sentences, most of them 6–18 words, easy to read aloud.\n"
+        "- Sentence 1 is a strong hook of at most 12 words that stops the scrolling: throw the viewer straight into the "
+        "strangest, most dangerous or most absurd situation of the story and leave a question open. Style examples "
+        "(do not copy them): «Bu odam uyg‘onganda, hamma uni o‘lgan deb hisoblardi.», «Unga atigi bitta qoida "
+        "aytishgandi, u esa birinchi kechadayoq buzdi.» Never start with «Bir bor ekan», «Bu kinoda» or a description "
+        "of the place.\n"
+        "- Keep the tension alive to the last word: every 3–4 sentences bring a new turn, secret, threat or mistake, "
+        "and end that sentence so that the viewer needs the next one («Ammo u bir narsani bilmasdi.» — in your own "
+        "words, never the same phrase twice).\n"
+        "- Always make clear what the hero wants, what he will lose if he fails, and what he feels. Show it with "
+        "concrete details from the movie (an object, a line, an action), not with general words like «qiziqarli "
+        "voqealar», «kutilmagan hodisalar», «hammasi o‘zgarib ketadi».\n"
+        "- Vary the rhythm: mix short punches of 3–6 words with longer sentences. Active verbs, spoken words, no "
+        "bookish phrases. At most 2 questions to the viewer in the whole text.\n"
+        "- Use only facts from the summary and moments above; do not invent events. If there is little material, "
+        "tell the given events in more detail: causes, reactions, consequences.\n"
         "- The viewer has NEVER seen this movie and must fully understand the story: right after the hook make clear "
         "where it happens and who the main hero is; introduce every character the first time with who they are "
         "(e.g. «Rubining asrab olgan onasi Karla», «maxfiy tashkilot UNIT rahbari Keyt»); explain the main conflict; "
         "connect events with cause and effect (chunki, shuning uchun, ammo, keyin); never leave a name, place, "
         "organization or term unexplained; one idea per sentence.\n"
         "- After the hook retell the story in chronological order, in the present tense, simply and vividly.\n"
-        "- Do NOT reveal the ending: stop at the most intense moment and leave intrigue (cliffhanger).\n"
+        "- Do NOT reveal the ending: stop at the most intense moment; the last sentence must leave the "
+        "biggest question of the story unanswered.\n"
         "- NEVER say the movie's title (in any language) in the narration — viewers must not learn which movie it is; "
         "character names are fine.\n"
         "- No greetings, no call to action, no hashtags, no emojis.\n"
