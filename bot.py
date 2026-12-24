@@ -2133,7 +2133,8 @@ async def upscale_job(uid, chat_id, src=None, path=None, job=None):
             # serverda yetmaydi va server o'chib qoladi — shunda 2560×1440 (2K) qilinadi. Kvadrat 2160×2160 — ~190 MB.
             if W * H > 2160 * 2160 and not UP_FORCE_4K:
                 room = video.mem_room()
-                if room is None or room < UP_BIG_NEED_MB * 1048576:
+                need = UP_BIG_NEED_MB * W * H / (3840 * 2160)   # 4:5 (2160×2700) kamroq xotira so'raydi
+                if room is None or room < need * 1048576:
                     W2, H2, f2 = video.dims_4k(w, h, 2560, 1440)
                     log.info("4K: xotira yetmaydi (bo'sh: %s MB) — %dx%d", room // 1048576 if room else "?", W2, H2)
                     if f2 <= 1.05:
@@ -2141,8 +2142,8 @@ async def upscale_job(uid, chat_id, src=None, path=None, job=None):
                                             "yetmaydi, video esa allaqachon 2K dan katta — kattalashtirib bo‘lmadi.",
                                             force=True)
                     W, H = W2, H2
-                    mem_note = ("\nℹ️ Bepul serverda xotira (512 MB) 3840×2160 uchun yetmaydi, shuning uchun 2K "
-                                "(2560×1440) qildim. Kvadrat videolar to‘liq 4K (2160×2160) bo‘ladi.")
+                    mem_note = ("\nℹ️ Serverda hozir bo‘sh xotira 4K uchun yetmadi, shuning uchun 2K "
+                                "qildim.")
             t0 = time.time()
 
             def prog(sec):
