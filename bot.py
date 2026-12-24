@@ -1989,7 +1989,7 @@ WELCOME = (
     + ("2) Kino nomini va kodini yozasiz.\n" if ASK_CODE else "2) Kino nomini yozasiz.\n") +
     "3) Men hikoya matnini yozib beraman — uni o‘qib, <b>ovozli xabar</b> yuborasiz.\n"
     "4) Sahnalarni qirqib, ovozingiz bilan tayyor videoni yuboraman.\n\n"
-    "🎞 Ovozsiz video kerak bo‘lsa — «Oddiy video»: kinoning eng qiziq sahnasini (45–120 soniya) effektsiz kesib, "
+    "🎞 Ovozsiz video kerak bo‘lsa — «Oddiy video»: kinoning eng qiziq sahnasini (45–120 soniya) kesib, "
     "mos qo‘shiq bilan yasayman. Kino yuborgach «⚡ Oddiy video yasash» ni bossangiz — matn yozilishini kutmayman, "
     "video tezroq tayyor bo‘ladi.\n"
     "🎶 Video tayyor bo‘lgach, «O‘z musiqamni qo‘yish» ni bosib (yoki videoga reply qilib) musiqa yuborsangiz — "
