@@ -17,6 +17,7 @@ log = logging.getLogger("video")
 
 FPS = 24
 SIZE = int(os.environ.get("VIDEO_SIZE", "1080"))  # kvadrat tomoni: 1080x1080 (Instagram uchun eng yaxshi sifat)
+AUTO_HD = os.environ.get("AUTO_HD", "1") != "0"        # video tugmasiz, yasalayotganda to'liq HD va tiniq qilinadi
 RATIO = float(os.environ.get("FRAME_RATIO", "1.25"))   # kadr balandligi / eni: 1.25 — 4:5 (1080x1350), 1 — kvadrat
 
 
@@ -172,8 +173,14 @@ async def probe(path):
 
 
 def out_size(side):
-    """Kino sifatiga mos chiqish o'lchami: 1080p kinodan 1080x1080, 720p kinodan 720x720 (sun'iy kattalashtirmaslik)."""
-    return SIZE if side >= SIZE * 0.92 or side == 0 else (720 if SIZE > 720 else SIZE)
+    """Chiqish o'lchami har doim to'liq (1080 → 1080x1350): 720p kino ham yasash paytining o'zida kattalashtirilib
+    tiniqlashtiriladi (needs_boost). AUTO_HD=0 — eski holat: 720p kinodan 720 px."""
+    return SIZE if AUTO_HD or side >= SIZE * 0.92 or side == 0 else (720 if SIZE > 720 else SIZE)
+
+
+def needs_boost(side):
+    """Manba past sifatlimi — kattalashtirishdan OLDIN ham tiniqlashtiriladi (keyin qilingani mayda detalga yetmaydi)."""
+    return bool(AUTO_HD and SHARPEN and 0 < side < SIZE * 0.92)
 
 
 async def audio_stream_info(movie):
@@ -633,12 +640,13 @@ def text_overlays(workdir, watermark="", cta=None, fade=False, size=None, cta_fr
 
 
 async def render_shot(movie, t, frames, out_video, out_audio, has_audio=True, overlays=(), maxrate=6000, size=None,
-                      grade=True, progress=None):
+                      grade=True, progress=None, boost=False):
     """Bitta sahna: kvadrat qirqish + rang (grade=False bo'lsa — rangsiz, effektsiz) + yengil tiniqlashtirish +
     yozuvlar, yakuniy sifatda. Ovozi alohida WAV ga."""
     d = frames / FPS
     # fps eng boshida: 25/30 kadrli kinolarda tashlab yuboriladigan kadrlar rang/tiniqlik filtrlaridan o'tmaydi
-    vf = ",".join([f"fps={FPS}", _crop(size or SIZE), *([GRADE] if grade else []), *([SHARPEN] if SHARPEN else []),
+    crop, scale = _crop(size or SIZE).split(",scale=")
+    vf = ",".join([f"fps={FPS}", crop, *([SHARPEN] if boost and SHARPEN else []), "scale=" + scale, *([GRADE] if grade else []), *([SHARPEN] if SHARPEN else []),
                    "format=yuv420p", *overlays])
     cmd = ["ffmpeg", "-nostdin", "-v", "error", "-y", "-filter_threads", THREADS,
            "-threads", THREADS, "-ss", f"{t:.3f}", "-i", movie]
