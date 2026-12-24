@@ -42,6 +42,7 @@ VOICES = [
     ("Orus", "erkak", "jiddiy, qat’iy"),
     ("Algenib", "erkak", "bo‘g‘iq, triller uchun"),
     ("Fenrir", "erkak", "hayajonli"),
+    ("Alnilam", "erkak", "qat’iy, jurnalistcha"),
     ("Puck", "erkak", "quvnoq"),
     ("Achird", "erkak", "samimiy"),
     ("Kore", "ayol", "jiddiy, ishonchli"),
@@ -61,6 +62,10 @@ if DEFAULT_VOICE not in VOICE_NAMES:
 STYLES = [
     ("oddiy", "Oddiy", ""),
     ("hikoya", "Hikoyachi", "engaging storyteller, natural pace, clear and expressive"),
+    # egasi yuborgan namunadagi diktorga (ElevenLabs «Davronbek - Journalist») yaqin ohang; ovozi — Fenrir
+    ("jurnalist", "Jurnalist", "confident Uzbek journalist narrating a gripping movie story: mature, authoritative and "
+     "charismatic, precise diction, brisk smooth pace, wide dynamic intonation, strong emphasis on key words, short "
+     "tense pauses before twists"),
     ("sirli", "Sirli", "tense and mysterious, low voice, suspenseful"),
     ("joshqin", "Jo‘shqin", "energetic and exciting, like a movie trailer"),
     ("quvnoq", "Quvnoq", "cheerful and friendly, smiling"),
@@ -70,6 +75,7 @@ STYLES = [
     ("pichir", "Pichirlab", "whispering, quiet and intimate"),
 ]
 STYLE_KEYS = {s[0] for s in STYLES}
+PRESET = {"v": "Fenrir", "s": "jurnalist", "x": 1.0}   # standart diktor (2026-12-24, namunaga o'lchab tanlangan)
 SPEEDS = (0.9, 1.0, 1.1, 1.25, 1.5)
 
 DEAD: dict[str, float] = {}   # model → shu vaqtgacha ishlatilmaydi (kunlik limit tugagan / model yo'q)

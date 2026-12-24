@@ -86,6 +86,14 @@ async def get_settings(chat_id):
     except Exception as e:
         log.warning("sozlamalarni o'qib bo'lmadi: %r", e)
         lib = {}
+    if not lib.get("tts_p"):        # yangi standart diktor bir marta qo'yiladi, keyin foydalanuvchi o'zi almashtiradi
+        if not lib.get("_tmp"):
+            lib["tts"], lib["tts_p"] = dict(ovoz.PRESET), 1
+            try:
+                D.music.save_soon(D.bot, chat_id, delay=1.0)
+            except Exception as e:
+                log.warning("standart diktor saqlanmadi: %r", e)
+        return ovoz.norm_settings(ovoz.PRESET)
     return ovoz.norm_settings(lib.get("tts"))
 
 

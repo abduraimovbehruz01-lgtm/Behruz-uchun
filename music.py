@@ -31,7 +31,7 @@ REC = 2              # «tiklangan» belgisi: shu belgili ro'yxatga undan eski n
 SCAN_MAX = int(os.environ.get("MUSIC_SCAN_MAX", "20000"))   # tiklashda nechta oxirgi xabar ko'rib chiqiladi
 SCAN_MARGIN = 400    # eng oxirgi ma'lum xabardan yuqoriga ham shuncha raqam qaraladi
 DELETED_KEEP = 1000  # o'chirilgan qo'shiqlar ro'yxati (tiklashda qaytib qolmasligi uchun)
-SETTINGS = ("off", "uzunlik", "voice", "job", "recent", "last", "kod_uslub", "manga_burchak", "pullik_msg")   # kod_uslub — videodagi kod uslubi navbati
+SETTINGS = ("off", "uzunlik", "voice", "job", "recent", "last", "kod_uslub", "manga_burchak", "pullik_msg", "tts", "tts_p")   # kod_uslub — videodagi kod uslubi navbati
 
 _cache: dict[int, dict] = {}      # chat_id -> {"lib", "msg_id", "anchor", "need_scan", "old", "scan_fail"}
 _locks: dict[int, asyncio.Lock] = {}

@@ -17,6 +17,7 @@ log = logging.getLogger("video")
 
 FPS = 24
 SIZE = int(os.environ.get("VIDEO_SIZE", "1080"))  # kvadrat tomoni: 1080x1080 (Instagram uchun eng yaxshi sifat)
+RATIO = float(os.environ.get("FRAME_RATIO", "1.25"))   # kadr balandligi / eni: 1.25 — 4:5 (1080x1350), 1 — kvadrat
 
 
 def _font(names):
@@ -564,9 +565,16 @@ def plan_shots(seg_durs, windows, duration, base_len=2.0):
     return shots
 
 
+def frame_h(size):
+    """Kadr balandligi: 1080 → 1350 (4:5, Instagram lentasida eng ko'p joy egallaydi). FRAME_RATIO=1 — kvadrat."""
+    return int(round((size or SIZE) * RATIO / 2)) * 2
+
+
 def _crop(size):
-    return ("crop=w='2*trunc(if(gt(iw*sar,ih),ih/sar,iw)/2)':h='2*trunc(if(gt(iw*sar,ih),ih,iw*sar)/2)',"
-            f"scale={size}:{size}:flags=lanczos,setsar=1")
+    h = frame_h(size)
+    r = size / h
+    return (f"crop=w='2*trunc(min(iw*sar,ih*{r:.6f})/sar/2)':h='2*trunc(min(ih,iw*sar/{r:.6f})/2)',"
+            f"scale={size}:{h}:flags=lanczos,setsar=1")
 
 
 def _write(path, text):
@@ -613,7 +621,7 @@ def text_overlays(workdir, watermark="", cta=None, fade=False, size=None, cta_fr
         alpha = ":alpha='min(1,t/0.35)'" if fade else ""
         if cta_from is not None:
             alpha = f":alpha='min(1,max(0,(t-{cta_from:.3f})/0.35))':enable='gte(t,{cta_from:.3f})'"
-        y2 = int(size * 0.66)
+        y2 = int(frame_h(size) * 0.66)
         if cta.get("line1"):
             l1 = _write(os.path.join(workdir, "cta1.txt"), cta["line1"])
             res.append(_dt(l1, int(30 * k), "(w-text_w)/2", str(y2 - int(48 * k)),
@@ -734,7 +742,7 @@ async def final_mux(video_path, bg_wav, voice_path, v_start, v_end, total, out, 
     if music:
         inputs.append((["-stream_loop", "-1"], music["path"]))
     await _mix_encode(video_path, inputs, fc, total, out, target, -10.0, 12.0)
-    return {"width": size or SIZE, "height": size or SIZE, "duration": total}
+    return {"width": size or SIZE, "height": frame_h(size), "duration": total}
 
 
 PLAIN_MUSIC_DB = float(os.environ.get("PLAIN_MUSIC_DB", "-9"))  # (eski usul) qo'shiq kino ovozidan shuncha past
@@ -979,7 +987,7 @@ async def plain_mux(video_path, movie_wav, total, out, music=None, size=None, ta
     if music and not PLAIN_BG:
         try:
             await plain_voice_mix(video_path, movie_wav, total, out, music, target, src)
-            return {"width": size or SIZE, "height": size or SIZE, "duration": total}
+            return {"width": size or SIZE, "height": frame_h(size), "duration": total}
         except asyncio.CancelledError:
             raise
         except Exception as e:
@@ -1007,7 +1015,7 @@ async def plain_mux(video_path, movie_wav, total, out, music=None, size=None, ta
     if music:
         inputs.append((["-stream_loop", "-1"], music["path"]))
     await _mix_encode(video_path, inputs, fc, total, out, target, -10.0, 14.0)
-    return {"width": size or SIZE, "height": size or SIZE, "duration": total}
+    return {"width": size or SIZE, "height": frame_h(size), "duration": total}
 
 
 async def swap_audio(video_src, audio_src, out):
@@ -1019,7 +1027,7 @@ async def swap_audio(video_src, audio_src, out):
 
 def vertical_dims(size):
     vh = int(round(size * 16 / 9 / 2)) * 2
-    return size, vh, (vh - size) // 2
+    return size, vh, (vh - frame_h(size)) // 2
 
 
 async def make_vertical(square_mp4, out, total=60.0, size=None, plain=False, mb=None):
@@ -1035,7 +1043,7 @@ async def make_vertical(square_mp4, out, total=60.0, size=None, plain=False, mb=
         # fonni kichraytirib xiralashtirish → kattalashtirish: chiroyli va juda arzon
         fc = (f"[0:v]split=2[va][vb];[va]crop={cw}:{ch}:(iw-{cw})/2:0,scale=144:256,boxblur=4:1,"
               f"scale={vw}:{vh}:flags=bilinear,eq=brightness=-0.12:saturation=0.8[bg];[bg][vb]overlay=0:{top},"
-              "format=yuv420p[v]")
+              "setsar=1,format=yuv420p[v]")
     await run([
         "ffmpeg", "-nostdin", "-v", "error", "-y", "-filter_threads", THREADS, "-filter_complex_threads", THREADS,
         "-i", square_mp4, "-filter_complex", fc, "-map", "[v]", "-map", "0:a:0",

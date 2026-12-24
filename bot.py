@@ -1058,7 +1058,7 @@ def remember_result(job, ids, mode):
 
 
 async def finish(job, layout, st=None, caption=True):
-    """Ovozlarni aralashtirib kvadrat videoni yasaydi (kerak bo'lsa 9:16 variantini ham) va yuboradi.
+    """Ovozlarni aralashtirib 4:5 videoni yasaydi (kerak bo'lsa 9:16 variantini ham) va yuboradi.
     caption=False — Instagram tavsifi qayta yuborilmaydi (masalan, faqat musiqa almashganda)."""
     job.busy = "render"
     job.mode = "story"
@@ -1081,7 +1081,7 @@ async def finish(job, layout, st=None, caption=True):
                 job.square = sq
                 job.music_name = music_label(mus)
                 job.music_miss = "" if mus else job.music_why
-            out, w, h = job.square, job.out_px, job.out_px
+            out, w, h = job.square, job.out_px, video.frame_h(job.out_px)
             if layout == "vertical":
                 out = os.path.join(job.dir, "kino_9x16.mp4")
                 if not os.path.exists(out) or os.path.getmtime(out) < os.path.getmtime(job.square):
@@ -1098,7 +1098,7 @@ async def finish(job, layout, st=None, caption=True):
             note += f"\n🔇 Musiqa qo‘shilmadi: {esc(job.music_miss)}"
         note += ("\n🎙 Boshqa ovoz yuborsangiz — qayta yig‘aman.\n✏️ Matnni o‘zgartirish uchun yangi matnni yozing."
                  "\n🎶 O‘z musiqangiz: pastdagi tugmani bosing yoki musiqani shu videoga reply qiling.")
-        other = ("📐 9:16 (Reels)", "v916") if layout == "square" else ("⬛ 1:1 (namunadek)", "v11")
+        other = ("📐 9:16 (Reels)", "v916") if layout == "square" else ("🖼 4:5 (lenta)", "v11")
         rows = [[other]]
         if job.music_name:
             rows.append([("🎵 Boshqa musiqa", "mnext"), ("🔇 Musiqasiz", "mnone")])
@@ -1324,7 +1324,7 @@ async def finish_plain(job, layout, st=None, caption=True):
                 await video.plain_mux(p["concat"], p["bg"], p["total"], sq, music=mus, size=job.out_px, src=src)
                 p["square"], p["music_name"] = sq, music_label(mus)
                 p["music_miss"] = "" if mus else job.music_why
-            out, w, h = p["square"], job.out_px, job.out_px
+            out, w, h = p["square"], job.out_px, video.frame_h(job.out_px)
             if layout == "vertical":
                 out = os.path.join(job.dir, "oddiy_9x16.mp4")
                 if not os.path.exists(out) or os.path.getmtime(out) < os.path.getmtime(p["square"]):
@@ -1341,7 +1341,7 @@ async def finish_plain(job, layout, st=None, caption=True):
         elif p.get("music_miss") and not job.no_music:
             note += f"\n🔇 Qo‘shiq qo‘shilmadi: {esc(p['music_miss'])}"
         note += "\n🎶 O‘z musiqangiz: pastdagi tugmani bosing yoki musiqani shu videoga reply qiling."
-        other = ("📐 9:16 (Reels)", "v916:p") if layout == "square" else ("⬛ 1:1", "v11:p")
+        other = ("📐 9:16 (Reels)", "v916:p") if layout == "square" else ("🖼 4:5 (lenta)", "v11:p")
         rows = [[other, ("🎞 Boshqa sahna", "pnext")]]
         if p.get("music_name"):
             rows.append([("🎵 Boshqa qo‘shiq", "mnext:p"), ("🔇 Qo‘shiqsiz", "mnone:p")])

@@ -415,4 +415,4 @@ def ffmpeg_overlay(png, size, band_h):
     """-vf zanjirining oxiriga qo'shiladigan bo'lak: PNG kadrning pastiga butun video davomida qo'yiladi."""
     p = png.replace("\\", "/").replace("'", "")
     return (f"null[kodv];movie='{p}',format=rgba[kodp];"
-            f"[kodv][kodp]overlay=x=0:y={int(size) - int(band_h)}:eof_action=repeat")
+            f"[kodv][kodp]overlay=x=0:y=main_h-overlay_h:eof_action=repeat")
