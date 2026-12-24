@@ -25,6 +25,7 @@ from types import SimpleNamespace
 
 import aiohttp
 from aiogram import BaseMiddleware, F
+from aiogram.dispatcher.event.bases import SkipHandler
 from aiogram.exceptions import TelegramAPIError, TelegramForbiddenError, TelegramRetryAfter
 from aiogram.filters import Command, CommandObject, CommandStart
 from aiogram.types import (BotCommand, BotCommandScopeChat, BufferedInputFile, CallbackQuery, InlineKeyboardButton,
@@ -43,7 +44,7 @@ BUTTONS = {"gtts": "ovoz", "regen": "hikoya", "plain": "oddiy", "pnext": "oddiy"
 CLOSED_CB = ("up4k", "gt_", "db_", "mg_", "tts", "voice:")           # mijozga hech qachon ochilmaydi
 CLOSED_CMD = {"4k", "sifat", "manga", "dublaj", "dublyaj", "ovozla", "tts", "ovoz"}
 CFG = {"ochiq": False, "karta": "", "egasi": "", "aloqa": "", "sinov": 1, "birga": 2, "yangi": True, "adminlar": [],
-       "paket": [[1, 7000], [5, 30000], [15, 75000]], "f": {k: True for k, _ in FEATURES}}
+       "paket": [[1, 1000], [10, 9000], [20, 18000], [50, 45000]], "narx_v": 1, "f": {k: True for k, _ in FEATURES}}
 
 ME = secrets.token_hex(4)
 D = None                        # setup() to'ldiradi
@@ -239,6 +240,9 @@ def check_db(d):
     for k, v in base.items():
         d.setdefault(k, v)
     f = {**base["cfg"]["f"], **(d["cfg"].get("f") or {})}
+    if not d["cfg"].get("narx_v"):       # 2026-12-24: egasi aytgan narxlar bir marta qo'yiladi, keyin /narx bilan o'zgaradi
+        d["cfg"]["paket"] = base["cfg"]["paket"]
+        changed()
     d["cfg"] = {**base["cfg"], **d["cfg"], "f": f}
     return d
 
@@ -723,7 +727,7 @@ def panel():
             f"💳 Karta: {'<code>' + esc(c['karta']) + '</code> ' + esc(c['egasi']) if c['karta'] else '❗️ kiritilmagan'}\n"
             f"📦 Paketlar: {pk}\n🎁 Yangi odamga bepul: {c['sinov']} jeton\n"
             f"☎️ Aloqa: {esc(c['aloqa'] or 'yo‘q')}\n\n"
-            "/karta <i>raqam Ism Familiya</i>\n/narx <i>1=7000 5=30000</i>\n/sinov <i>1</i>\n/aloqa <i>@username</i>\n"
+            "/karta <i>raqam Ism Familiya</i>\n/narx <i>1=1000 10=9000</i>\n/sinov <i>1</i>\n/aloqa <i>@username</i>\n"
             "/jeton <i>ID 5</i> (-5 — ayirish)\n/admin_qosh <i>ID</i>, /admin_olish <i>ID</i>")
     return text, kb(
         [("🔒 Boshqalarga yopish" if c["ochiq"] else "🔓 Boshqalarga ochish", "p_a:ochiq")],
@@ -898,7 +902,13 @@ async def on_admin_wait(m: Message):
     """Admin «reklama», «xabar yozish» yoki /tiklash dan keyin yuborgan xabar."""
     w = WAIT.pop(m.from_user.id)
     if (m.text or "").startswith("/"):
-        return await m.answer("❌ Bekor qilindi.")
+        if m.text.startswith("/bekor"):
+            return await m.answer("❌ Bekor qilindi.")
+        raise SkipHandler()                   # boshqa buyruq bosildi — u o'z yo'liga ketadi
+    if w[0] == "buyruq":
+        if await ASK[w[1]][0](m, CommandObject(command=w[1], args=(m.text or "").strip() or "?")) is not None:
+            WAIT.setdefault(m.from_user.id, w)   # noto'g'ri yozildi — yana kutamiz
+        return
     if w[0] == "tiklash":
         try:
             db = await _read_doc(m.document)
@@ -957,10 +967,21 @@ async def ad_go(c, mid):
     _bg(go())
 
 
+async def ask_value(m, command):
+    """Buyruq yolg'iz o'zi bosilsa — qiymatni keyingi xabarda so'raydi. True — so'raldi."""
+    if (command.args or "").strip():
+        return False
+    WAIT[m.from_user.id] = ("buyruq", command.command)
+    await m.answer(ASK[command.command][1] + "\n\nBekor qilish: /bekor")
+    return True
+
+
 async def a_card(m: Message, command: CommandObject):
+    if await ask_value(m, command):
+        return
     d = re.match(r"\s*((?:\d[ -]?){16})(?!\d)\s*(.*)", command.args or "")
     if not d:
-        return await m.answer("Shunday yozing: <code>/karta KARTA_RAQAMI Ism Familiya</code> (raqam 16 xonali)")
+        return await m.answer("Karta raqami 16 xonali bo‘lishi kerak. Masalan:\n<code>0000 0000 0000 0000 Ism Familiya</code>")
     x = re.sub(r"\D", "", d.group(1))
     S["cfg"]["karta"] = " ".join(x[i:i + 4] for i in range(0, 16, 4))
     S["cfg"]["egasi"] = d.group(2).strip()[:60]
@@ -970,27 +991,40 @@ async def a_card(m: Message, command: CommandObject):
 
 
 async def a_price(m: Message, command: CommandObject):
+    if await ask_value(m, command):
+        return
     args = (command.args or "").split()
     g = [re.fullmatch(r"([1-9]\d{0,3})=(\d{3,8})", a) for a in args]
     if not args or not all(g) or len(args) > 8:
-        return await m.answer("Shunday yozing: <code>/narx 1=7000 5=30000 15=75000</code>")
+        return await m.answer("Shunday yozing: <code>1=1000 10=9000 20=18000</code>\n(jeton soni = narxi, so‘mda)")
     S["cfg"]["paket"] = sorted([int(x[1]), int(x[2])] for x in g)
     await commit()
     await m.answer("✅ Yangi narxlar:\n" + "\n".join(f"• {n} jeton — {som(p)}" for n, p in S["cfg"]["paket"]))
 
 
 async def a_trial(m: Message, command: CommandObject):
+    if await ask_value(m, command):
+        return
     if not re.fullmatch(r"\d{1,2}", command.args or ""):
-        return await m.answer("Shunday yozing: <code>/sinov 1</code> (0 — bepul sinovsiz)")
+        return await m.answer("Faqat raqam yozing, masalan <code>1</code> (0 — bepul sinovsiz)")
     S["cfg"]["sinov"] = int(command.args)
     await commit()
     await m.answer(f"✅ Yangi odamga {command.args} jeton bepul.")
 
 
 async def a_contact(m: Message, command: CommandObject):
-    S["cfg"]["aloqa"] = (command.args or "").strip()[:64]
+    if await ask_value(m, command):
+        return
+    a = (command.args or "").strip()[:64]
+    S["cfg"]["aloqa"] = "" if re.fullmatch(r"\?|yo.?q", a, re.I) else a
     await commit()
     await m.answer(f"✅ Aloqa: {esc(S['cfg']['aloqa'] or 'olib tashlandi')}")
+
+
+ASK = {"karta": (a_card, "💳 Karta raqami va egasining ismini yozing. Masalan:\n<code>0000 0000 0000 0000 Ism Familiya</code>"),
+       "narx": (a_price, "📦 Paketlarni yozing: jeton soni = narxi. Masalan:\n<code>1=1000 10=9000 20=18000 50=45000</code>"),
+       "sinov": (a_trial, "🎁 Yangi odamga nechta bepul jeton berilsin? Faqat raqam yozing (0 — berilmaydi)."),
+       "aloqa": (a_contact, "☎️ Mijozlar savol bilan kimga yozsin? Masalan: <code>@username</code>\nKerak bo‘lmasa «yo‘q» deb yozing.")}
 
 
 async def a_give(m: Message, command: CommandObject):
