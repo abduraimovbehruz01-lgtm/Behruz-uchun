@@ -10,7 +10,7 @@ Telegram bot: kinoni yuborasiz → bot 1 daqiqalik o‘zbekcha hikoya matnini yo
 4. Hikoya eng qiziq joyida to‘xtaydi. Oxirida bot yoki kod aytilmaydi: kod butun video davomida pastda yoziladi (har kinoda boshqa uslubda — pastda «Videodagi kod yozuvi»).
 5. Siz matnni o‘qib, ovozli xabar yuborasiz. Har gapdan keyin bir lahza to‘xtasangiz, sahnalar aniqroq mos tushadi. Yoki matn tagidagi «🗣 Gemini ovozida o‘qit» tugmasini bosasiz — bot matnni o‘zi o‘qitadi (pastda «Matnni ovozga aylantirish»).
 6. Bot har gapga mos sahnalarni oladi: har biri ~2 soniya, boshida tezroq almashadi, sahna almashgan joydan boshlanadi.
-7. Video 4:5 bo‘ladi: 1080×1350 (720p kino ham yasash paytida kattalashtirilib, tiniqlashtiriladi, `AUTO_HD=0` — o‘chirish; `FRAME_RATIO=1` — kvadrat), yengil kino rangi va vinyetka. Eng pastda «Kino kodi: 125» (anime bo‘lsa «Anime kodi: 125») — har kinoda boshqa shrift va rangda. Kino yoki animeligini Gemini o‘zi aniqlaydi, matn tagidagi «🏷 … 🔁» tugmasi bilan almashtirsa bo‘ladi.
+7. Video 4:5 bo‘ladi: 1080×1350 (720p kino ham yasash paytida kattalashtirilib, tiniqlashtiriladi, `AUTO_HD=0` — o‘chirish; `FRAME_RATIO=1` — kvadrat), «Blu-ray ko‘rinishi» (tozalash, to‘q qora, boy rang; `VIDEO_GRADE`, `VIDEO_CLEAN`). Eng pastda «Kino kodi: 125» (anime bo‘lsa «Anime kodi: 125») — har kinoda boshqa shrift va rangda. Kino yoki animeligini Gemini o‘zi aniqlaydi, matn tagidagi «🏷 … 🔁» tugmasi bilan almashtirsa bo‘ladi.
 8. Ovoz aralashtiriladi: sizning ovozingiz baland, kinoning ovozi orqada past eshitiladi, siz gapirganda yanada pasayadi. Balandlik Instagram me’yoriga (−14 LUFS) keltiriladi.
 9. Tayyor videoni yuboradi. «📐 9:16» tugmasi Reels uchun vertikal variantini yasaydi.
 
@@ -111,7 +111,7 @@ Matn tagidagi yoki tayyor video tagidagi «🎵 Oddiy video» tugmasi:
 
 1. Gemini kinoning eng qiziq uzluksiz sahnasini tanlaydi: 45–120 soniya (uzunligini sahnaning o‘ziga qarab), oxirini oshkor qilmaydi, kino boshidagi logotiplar va oxiridagi qismdan olmaydi.
 2. Sahna atrofidagi ovozni eshitib, aniq boshi va oxirini topadi: gap o‘rtasida boshlanmaydi va tugamaydi. Kesish joyi kadr almashgan, jim nuqtaga yopishtiriladi.
-3. Video effektsiz: rang berilmaydi, vinyetka yo‘q, kino qanday bo‘lsa shunday (kvadrat qilib qirqiladi). Pastda «Kino kodi: 125» (yoki «Anime kodi») — uslubli yozuv.
+3. Rang va tozalash hikoya-videodagidek («Blu-ray ko‘rinishi»), boshqa effekt yo‘q; kadr 4:5 qilib qirqiladi. Pastda «Kino kodi: 125» (yoki «Anime kodi») — uslubli yozuv.
 4. Ovoz: kutubxonadan mos qo‘shiq (eng qiziq joyidan boshlanadi) doim bir xil balandlikda turadi, faqat personajlar gapirganda biroz (5 dB) pasayadi. Kinoning orqa fon ovozi (musiqasi, shovqin, portlashlar) eshitilmaydi: kinodan faqat personajlar ovozi olinadi — 5.1 kinoda markaziy kanal, stereoda markaz ajratiladi (`dialoguenhance`) — va u ham faqat gap paytida eshitiladi. Gap joylarini Silero VAD topadi (`vad.py`, `silero_vad.onnx`, MIT litsenziya). «🔇 Qo‘shiqsiz» videoda kino ovozi avvalgidek to‘liq qoladi.
 5. Instagram uchun alohida tavsif shu sahnaga qarab yoziladi.
 
@@ -182,7 +182,7 @@ PDF sahifalari rasmga aylantiriladi (300 sahifagacha). Juda uzun sahifalar (webt
 | `GEMINI_MODEL` | Modellar ro‘yxati, vergul bilan (birinchisi ishlamasa keyingisi) | yo‘q |
 | `FINAL_PRESET` | x264 tezligi: `veryfast` (standart) yoki `superfast` | yo‘q |
 | `BIG_VIDEO_MB` | Katta fayllar (API_ID/API_HASH) ulangan bo‘lsa, kino videosi shu MB gacha — yuqori bitreyt (standart 120). Ulanmagan bo‘lsa `MAX_VIDEO_MB` (45) | yo‘q |
-| `MAX_VIDEO_KBPS` | Video bitreytining eng yuqori chegarasi, kbit/s (standart 9000) | yo‘q |
+| `MAX_VIDEO_KBPS` | Video bitreytining eng yuqori chegarasi, kbit/s (standart 12000) | yo‘q |
 | `VIDEO_SHARPEN` | Yengil tiniqlashtirish filtri (standart 3×3 `convolution`), o‘chirish: `0` | yo‘q |
 | `X264_PARAMS` | x264 qo‘shimcha sozlamasi (standart `me=dia:subme=1:rc-lookahead=5` — tezroq va kam xotira), o‘chirish: `0` | yo‘q |
 | `ENC_THREADS` | x264 oqimlari (standart 1 — bepul serverda tezlikka ta’sir qilmaydi, xotirani tejaydi) | yo‘q |

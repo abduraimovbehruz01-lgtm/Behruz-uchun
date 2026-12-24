@@ -37,11 +37,16 @@ FONT_BOLD = os.environ.get("FONT_BOLD") or _font([
 # Namunadagidek kino ko'rinishi, lekin yorqinroq va tiniqroq: yengil kontrast, sovuqroq ranglar, yumshoq vinyetka, aniqlik.
 # Avvalgi «eq=contrast=1.06:brightness=-0.01:saturation=0.92 + lutyuv=u+3:v-2» bitta jadvalga (lutyuv) birlashtirilgan:
 # natija o'sha-o'sha (PSNR 84 dB), lekin kadr bir marta kam aylanadi
+# «Blu-ray ko'rinishi» (2026-12-24, namunada tanlangan): qora joylar to'q, o'rta tonlar tirikroq (S-egri), rang +14%.
+# Bitta jadval (LUT) — avvalgi rang + vinyetkadan ham tez. Hikoya va oddiy videoda bir xil.
+_T = "pow(clip((val-16)/219,0,1),1.06)"
 GRADE = os.environ.get("VIDEO_GRADE") or (
-    "lutyuv=y='clip(floor(val*4341/4096)-11,0,255)':u='clip(floor(val*3768/4096)+13,0,255)'"
-    ":v='clip(floor(val*3768/4096)+8,0,255)',"
-    "vignette=angle=PI/6"
+    f"lutyuv=y='clip(16+219*({_T}+0.0557*sin(2*PI*({_T}-0.5))),16,235)'"
+    ":u='clip(128+(val-128)*1.14+1,16,240)':v='clip(128+(val-128)*1.14,16,240)'"
 )
+# Yengil tozalash (shovqin va siqish kvadratchalari) — tiniqlashtirishdan oldin. O'chirish: VIDEO_CLEAN=0
+CLEAN = os.environ.get("VIDEO_CLEAN", "hqdn3d=1.2:0.9:3:3")
+CLEAN = "" if CLEAN.strip().lower() in ("", "0", "off") else CLEAN
 
 
 THREADS = os.environ.get("FFMPEG_THREADS", "2")  # o'qish va filtr oqimlari
@@ -52,12 +57,12 @@ FINAL_PRESET = os.environ.get("FINAL_PRESET", "veryfast")
 # rc-lookahead 10 → 5: sifat o'sha-o'sha, xotira 20–33 MB kam (512 MB li serverda muhim). O'chirish: X264_PARAMS=0
 X264_FAST = os.environ.get("X264_PARAMS", "me=dia:subme=1:rc-lookahead=5").strip()
 X264_FAST = "" if X264_FAST.lower() in ("0", "off", "none", "yo'q") else X264_FAST
-CRF = os.environ.get("VIDEO_CRF", "19")
+CRF = os.environ.get("VIDEO_CRF", "18")
 MAX_MB = float(os.environ.get("MAX_VIDEO_MB", "45"))  # oddiy Telegram bot 50 MB gacha video yubora oladi
 # Katta fayllar (MTProto, 2 GB gacha) ulangan bo'lsa, kino videolari shu hajmgacha — bitreyt ~3 marta yuqori,
 # qorong'i va tez sahnalarda kvadratchalar (piksellanish) yo'qoladi
 BIG_MB = float(os.environ.get("BIG_VIDEO_MB", "120"))
-MAX_KBPS = int(os.environ.get("MAX_VIDEO_KBPS", "9000"))
+MAX_KBPS = int(os.environ.get("MAX_VIDEO_KBPS", "12000"))
 # Yengil tiniqlashtirish (kino kadrlari aniqroq ko'rinadi). O'chirish: VIDEO_SHARPEN=0
 # 3x3 yadro (faqat yorqinlik kanali) — avvalgi «unsharp=5:5:0.6» bilan deyarli bir xil natija (SSIM 0.999),
 # lekin 3–4 barobar arzon: oddiy videoda kodlash ~25–30% tezlashdi
@@ -646,7 +651,7 @@ async def render_shot(movie, t, frames, out_video, out_audio, has_audio=True, ov
     d = frames / FPS
     # fps eng boshida: 25/30 kadrli kinolarda tashlab yuboriladigan kadrlar rang/tiniqlik filtrlaridan o'tmaydi
     crop, scale = _crop(size or SIZE).split(",scale=")
-    vf = ",".join([f"fps={FPS}", crop, *([SHARPEN] if boost and SHARPEN else []), "scale=" + scale, *([GRADE] if grade else []), *([SHARPEN] if SHARPEN else []),
+    vf = ",".join([f"fps={FPS}", crop, *([CLEAN] if CLEAN else []), *([SHARPEN] if boost and SHARPEN else []), "scale=" + scale, *([GRADE] if grade else []), *([SHARPEN] if SHARPEN else []),
                    "format=yuv420p", *overlays])
     cmd = ["ffmpeg", "-nostdin", "-v", "error", "-y", "-filter_threads", THREADS,
            "-threads", THREADS, "-ss", f"{t:.3f}", "-i", movie]

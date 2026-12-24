@@ -1282,7 +1282,7 @@ async def plain_job(job, new=False):
                 st.soon(f"✂️ Sahna kesilmoqda: {int(sec * 100 / total)}%{eta}")
 
             await video.render_shot(job.movie, start, total_frames, cv, cb, job.has_audio, ov, maxrate, job.out_px,
-                                    grade=False, progress=progress, boost=job.boost)
+                                    progress=progress, boost=job.boost)
             log.info("oddiy video: %.1f–%.1f (%.1fs), %.0fs", start, end, total, time.time() - t0)
         await ensure_kind(job)   # tavsifda «Anime kodi» yoki «Kino kodi»
         p.update(concat=cv, bg=cb, total=total, scene=(start, end), nima=cand.get("nima") or "",
