@@ -10,7 +10,7 @@ Telegram bot: kinoni yuborasiz → bot 1 daqiqalik o‘zbekcha hikoya matnini yo
 4. Hikoya eng qiziq joyida to‘xtaydi. Oxirida bot yoki kod aytilmaydi: kod butun video davomida pastda yoziladi (har kinoda boshqa uslubda — pastda «Videodagi kod yozuvi»).
 5. Siz matnni o‘qib, ovozli xabar yuborasiz. Har gapdan keyin bir lahza to‘xtasangiz, sahnalar aniqroq mos tushadi. Yoki matn tagidagi «🗣 Gemini ovozida o‘qit» tugmasini bosasiz — bot matnni o‘zi o‘qitadi (pastda «Matnni ovozga aylantirish»).
 6. Bot har gapga mos sahnalarni oladi: har biri ~2 soniya, boshida tezroq almashadi, sahna almashgan joydan boshlanadi.
-7. Video 4:5 bo‘ladi: 1080×1350 (720p kino ham yasash paytida kattalashtirilib, tiniqlashtiriladi, `AUTO_HD=0` — o‘chirish; `FRAME_RATIO=1` — kvadrat), «Blu-ray ko‘rinishi» (tozalash, to‘q qora, boy rang; `VIDEO_GRADE`, `VIDEO_CLEAN`). Eng pastda «Kino kodi: 125» (anime bo‘lsa «Anime kodi: 125») — har kinoda boshqa shrift va rangda. Kino yoki animeligini Gemini o‘zi aniqlaydi, matn tagidagi «🏷 … 🔁» tugmasi bilan almashtirsa bo‘ladi.
+7. Video 4:5 bo‘ladi: 1080×1350 (720p kinodan 720×900; `FRAME_RATIO=1` — kvadrat), yengil kino rangi va vinyetka. Eng pastda «Kino kodi: 125» (anime bo‘lsa «Anime kodi: 125») — har kinoda boshqa shrift va rangda. Kino yoki animeligini Gemini o‘zi aniqlaydi, matn tagidagi «🏷 … 🔁» tugmasi bilan almashtirsa bo‘ladi.
 8. Ovoz aralashtiriladi: sizning ovozingiz baland, kinoning ovozi orqada past eshitiladi, siz gapirganda yanada pasayadi. Balandlik Instagram me’yoriga (−14 LUFS) keltiriladi.
 9. Tayyor videoni yuboradi. «📐 9:16» tugmasi Reels uchun vertikal variantini yasaydi.
 
@@ -64,7 +64,7 @@ Sozlamalar: `DUB_MAX_SEC` (300), `DUB_MAX_VOICES` (6), `DUB_MAX_SPEED` (1.4), `D
 - Har kadrga yengil tiniqlashtirish qo‘llanadi: 3×3 yadro (faqat yorqinlik kanali). Natijasi avvalgi «unsharp=5:5:0.6» bilan deyarli bir xil (SSIM 0,999), lekin 3–4 barobar arzon.
 - Tezlik (2026-12): kodlashda harakat qidiruvi soddalashtirildi (`me=dia:subme=1`), rang filtrlari bitta jadvalga birlashtirildi, `fps` filtr boshiga o‘tkazildi, x264 bitta oqimda (xotira ~40 MB kam). Sinovda sahna kodlash ~30% tezlashdi (sifati o‘zgarmadi), yakuniy ovoz aralashtirish ~28% tezlashdi (AAC endi bir marta kodlanadi).
 - Musiqa almashganda 9:16 variant qayta kodlanmaydi: eski 9:16 videoning tasviri olinib, faqat ovozi almashtiriladi (daqiqalar o‘rniga soniyalar).
-- Hamma video 1080×1350 chiqadi. 720p kino kattalashtirishdan oldin ham, keyin ham tiniqlashtiriladi, lekin kinoda yo‘q detal paydo bo‘lmaydi.
+- Video kinoning o‘zidan sifatliroq bo‘lmaydi: 1080p kinodan 1080×1080, 720p kinodan 720×720 chiqadi.
 
 ## Videodagi kod yozuvi
 
@@ -111,7 +111,7 @@ Matn tagidagi yoki tayyor video tagidagi «🎵 Oddiy video» tugmasi:
 
 1. Gemini kinoning eng qiziq uzluksiz sahnasini tanlaydi: 45–120 soniya (uzunligini sahnaning o‘ziga qarab), oxirini oshkor qilmaydi, kino boshidagi logotiplar va oxiridagi qismdan olmaydi.
 2. Sahna atrofidagi ovozni eshitib, aniq boshi va oxirini topadi: gap o‘rtasida boshlanmaydi va tugamaydi. Kesish joyi kadr almashgan, jim nuqtaga yopishtiriladi.
-3. Rang va tozalash hikoya-videodagidek («Blu-ray ko‘rinishi»), boshqa effekt yo‘q; kadr 4:5 qilib qirqiladi. Pastda «Kino kodi: 125» (yoki «Anime kodi») — uslubli yozuv.
+3. Video effektsiz: rang berilmaydi, vinyetka yo‘q, kino qanday bo‘lsa shunday (kvadrat qilib qirqiladi). Pastda «Kino kodi: 125» (yoki «Anime kodi») — uslubli yozuv.
 4. Ovoz: kutubxonadan mos qo‘shiq (eng qiziq joyidan boshlanadi) doim bir xil balandlikda turadi, faqat personajlar gapirganda biroz (5 dB) pasayadi. Kinoning orqa fon ovozi (musiqasi, shovqin, portlashlar) eshitilmaydi: kinodan faqat personajlar ovozi olinadi — 5.1 kinoda markaziy kanal, stereoda markaz ajratiladi (`dialoguenhance`) — va u ham faqat gap paytida eshitiladi. Gap joylarini Silero VAD topadi (`vad.py`, `silero_vad.onnx`, MIT litsenziya). «🔇 Qo‘shiqsiz» videoda kino ovozi avvalgidek to‘liq qoladi.
 5. Instagram uchun alohida tavsif shu sahnaga qarab yoziladi.
 
@@ -182,7 +182,7 @@ PDF sahifalari rasmga aylantiriladi (300 sahifagacha). Juda uzun sahifalar (webt
 | `GEMINI_MODEL` | Modellar ro‘yxati, vergul bilan (birinchisi ishlamasa keyingisi) | yo‘q |
 | `FINAL_PRESET` | x264 tezligi: `veryfast` (standart) yoki `superfast` | yo‘q |
 | `BIG_VIDEO_MB` | Katta fayllar (API_ID/API_HASH) ulangan bo‘lsa, kino videosi shu MB gacha — yuqori bitreyt (standart 120). Ulanmagan bo‘lsa `MAX_VIDEO_MB` (45) | yo‘q |
-| `MAX_VIDEO_KBPS` | Video bitreytining eng yuqori chegarasi, kbit/s (standart 12000) | yo‘q |
+| `MAX_VIDEO_KBPS` | Video bitreytining eng yuqori chegarasi, kbit/s (standart 9000) | yo‘q |
 | `VIDEO_SHARPEN` | Yengil tiniqlashtirish filtri (standart 3×3 `convolution`), o‘chirish: `0` | yo‘q |
 | `X264_PARAMS` | x264 qo‘shimcha sozlamasi (standart `me=dia:subme=1:rc-lookahead=5` — tezroq va kam xotira), o‘chirish: `0` | yo‘q |
 | `ENC_THREADS` | x264 oqimlari (standart 1 — bepul serverda tezlikka ta’sir qilmaydi, xotirani tejaydi) | yo‘q |
@@ -205,5 +205,3 @@ PDF sahifalari rasmga aylantiriladi (300 sahifagacha). Juda uzun sahifalar (webt
 Render’da Docker xizmat sifatida ishlaydi. Bepul tarif (0.15 CPU, 512 MB) da 2 daqiqalik video taxminan 10–18 daqiqada yig‘iladi (720p kinodan tezroq). Starter tarifi (0.5 CPU) ~3 barobar tez.
 Server ish o‘rtasida kutilmaganda o‘chsa (masalan, xotira yetmay), qayta yonganda bot «⚠️ Server qayta ishga tushdi… «🔁 Davom ettirish»» deb xabar beradi (og‘ir ish belgisi qadalgan ro‘yxatda saqlanadi).
 Bepul tarifda server 15 daqiqa jim tursa uxlaydi. 2026-yil 19-dekabrdan beri Telegram xabari uxlagan serverni uyg‘otmayapti (xabar Telegram navbatida qoladi), shuning uchun bot o‘zini doim uyg‘oq ushlab turadi: har 4 daqiqada o‘z manziliga so‘rov yuboradi (`KEEP_AWAKE=1`, standart). Bepul tarifning oylik 750 soati shu bitta xizmatga yetadi (31 kunlik oy — 744 soat); hisobga boshqa bepul xizmat qo‘shilsa, soat yetmay qoladi. `KEEP_AWAKE=0` — eski holat: faqat ish ketayotganda va oxirgi ishdan keyin 3 soat. Ishga tushganda Telegram navbatida kutib qolgan xabarlar soni va Telegram’ning oxirgi xatosi logga yoziladi. Kino fayli faqat ish davomida saqlanadi, keyin o‘chiriladi.
-
-Qo‘shiq balandligi: `PLAIN_MUSIC_LUFS` (-14.5, oddiy video), `STORY_MUSIC_LUFS` (-17, hikoya), `PLAIN_DUCK_DB` (3.5 — gap paytida pasayishi). Qo‘shiqning videoda chaladigan bo‘lagi o‘lchanadi, bassi kuchlisi telefon karnayi uchun qo‘shimcha ko‘tariladi.

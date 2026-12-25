@@ -162,7 +162,6 @@ class Job:
     duration: float = 0.0
     has_audio: bool = True
     out_px: int = 1080
-    boost: bool = False                                # past sifatli kino — kattalashtirishdan oldin ham tiniqlashtiriladi
     chunks: list | None = None
     moments: list | None = None
     summary: str = ""
@@ -817,7 +816,6 @@ async def analyse(job):
                 raise RuntimeError("Bu fayl kino emasga o‘xshaydi (video topilmadi yoki juda qisqa)")
             job.movie, job.duration, job.has_audio = path, info["duration"], info["audio"]
             job.out_px = video.out_size(info.get("side", 0))
-            job.boost = video.needs_boost(info.get("side", 0))
             if not job.has_audio:
                 raise RuntimeError("Kinoda ovoz yo‘lagi yo‘q — Gemini voqealarni eshita olmaydi")
         job.last = time.time()
@@ -1002,8 +1000,7 @@ async def render(job):
                                          size=job.out_px, **kod)
                 first_cta = first_cta and not is_cta
                 vo, ao = os.path.join(job.dir, f"shot_{i:03d}.mp4"), os.path.join(job.dir, f"shot_{i:03d}.wav")
-                await video.render_shot(job.movie, t, sh["frames"], vo, ao, job.has_audio, ov, maxrate, job.out_px,
-                                        boost=job.boost)
+                await video.render_shot(job.movie, t, sh["frames"], vo, ao, job.has_audio, ov, maxrate, job.out_px)
                 vfiles.append(vo)
                 afiles.append(ao)
                 job.last = time.time()
@@ -1282,7 +1279,7 @@ async def plain_job(job, new=False):
                 st.soon(f"✂️ Sahna kesilmoqda: {int(sec * 100 / total)}%{eta}")
 
             await video.render_shot(job.movie, start, total_frames, cv, cb, job.has_audio, ov, maxrate, job.out_px,
-                                    progress=progress, boost=job.boost)
+                                    grade=False, progress=progress)
             log.info("oddiy video: %.1f–%.1f (%.1fs), %.0fs", start, end, total, time.time() - t0)
         await ensure_kind(job)   # tavsifda «Anime kodi» yoki «Kino kodi»
         p.update(concat=cv, bg=cb, total=total, scene=(start, end), nima=cand.get("nima") or "",
@@ -1989,7 +1986,7 @@ WELCOME = (
     + ("2) Kino nomini va kodini yozasiz.\n" if ASK_CODE else "2) Kino nomini yozasiz.\n") +
     "3) Men hikoya matnini yozib beraman — uni o‘qib, <b>ovozli xabar</b> yuborasiz.\n"
     "4) Sahnalarni qirqib, ovozingiz bilan tayyor videoni yuboraman.\n\n"
-    "🎞 Ovozsiz video kerak bo‘lsa — «Oddiy video»: kinoning eng qiziq sahnasini (45–120 soniya) kesib, "
+    "🎞 Ovozsiz video kerak bo‘lsa — «Oddiy video»: kinoning eng qiziq sahnasini (45–120 soniya) effektsiz kesib, "
     "mos qo‘shiq bilan yasayman. Kino yuborgach «⚡ Oddiy video yasash» ni bossangiz — matn yozilishini kutmayman, "
     "video tezroq tayyor bo‘ladi.\n"
     "🎶 Video tayyor bo‘lgach, «O‘z musiqamni qo‘yish» ni bosib (yoki videoga reply qilib) musiqa yuborsangiz — "
