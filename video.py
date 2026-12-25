@@ -754,7 +754,7 @@ async def final_mux(video_path, bg_wav, voice_path, v_start, v_end, total, out, 
             f"[2:a]atrim=start={float(music.get('start', 0)):.2f},asetpts=PTS-STARTPTS,aresample=44100,"
             f"aformat=sample_fmts=fltp:channel_layouts=stereo,volume={mg:.1f}dB,"
             f"afade=t=in:st=0:d=1.5,afade=t=out:st={max(0.0, total - 2.5):.2f}:d=2.5,atrim=end={total:.3f}[mu0];"
-            "[mu0][sc2]sidechaincompress=threshold=0.08:ratio=2:attack=40:release=600[mua];"
+            "[mu0][sc2]sidechaincompress=threshold=0.04:ratio=3.5:attack=30:release=700[mua];"
             "[vo][bga][mua]amix=inputs=3:duration=first:normalize=0,"
         )
     else:
@@ -779,8 +779,11 @@ PLAIN_BG = os.environ.get("PLAIN_BG", "0").strip().lower() in ("1", "on", "ha", 
 PLAIN_MUSIC_LUFS = float(os.environ.get("PLAIN_MUSIC_LUFS", "-14.5"))  # oddiy videoda qo'shiq (quloq eshitadigan balandlik)
 STORY_MUSIC_LUFS = float(os.environ.get("STORY_MUSIC_LUFS", "-17"))  # hikoyada qo'shiq; diktor gapirganda o'zi pasayadi
 PLAIN_MUSIC_RMS = float(os.environ.get("PLAIN_MUSIC_RMS", "-19"))  # qo'shiq balandligi (dBFS, butun qo'shiq o'rtachasi)
-PLAIN_DUCK_DB = float(os.environ.get("PLAIN_DUCK_DB", "3.5"))        # personajlar gapirganda qo'shiq shuncha pasayadi
+PLAIN_DUCK_DB = float(os.environ.get("PLAIN_DUCK_DB", "9"))        # personajlar gapirganda qo'shiq shuncha pasayadi
 PLAIN_VOICE_RMS = float(os.environ.get("PLAIN_VOICE_RMS", "-15"))  # personajlar ovozi (gap paytida, dBFS)
+# personajlar gapi: past aytilgan so'zlar ko'tariladi (kompressor), undoshlar aniqroq (3 kHz) — qo'shiq ostida ham tushunarli
+VOICE_CLEAR = os.environ.get("VOICE_CLEAR", "equalizer=f=3000:t=q:w=1:g=3,"
+                             "acompressor=threshold=0.07:ratio=3:attack=6:release=180:makeup=3.4")
 DIALOG_FILTER = os.environ.get("DIALOG_FILTER", "dialoguenhance=original=0:enhance=1:voice=8")
 DIALOG_FILTER = "" if DIALOG_FILTER.strip().lower() in ("", "0", "off", "yo'q") else DIALOG_FILTER
 DIALOG_DELAY = 1536   # dialoguenhance kechikishi, namunada (44.1/48 kHz da FFT 2048 − 512): kesib tashlanadi
@@ -981,7 +984,7 @@ async def plain_voice_mix(video_path, movie_wav, total, out, music, target=-14.0
         fade_out = max(0.0, total - 0.35)
         # kirishlar: [0] personajlar ovozi, [1] qo'shiq, [2] gap «darvozasi», [3] qo'shiq pasayishi
         fc = (
-            f"[0:a]aformat=sample_fmts=fltp:channel_layouts=mono,highpass=f=90,lowpass=f=8000,volume={vg:.1f}dB[v0];"
+            f"[0:a]aformat=sample_fmts=fltp:channel_layouts=mono,highpass=f=90,lowpass=f=8000,volume={vg:.1f}dB,{VOICE_CLEAR}[v0];"
             "[2:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=mono[g];"
             f"[v0][g]amultiply,pan=stereo|c0=c0|c1=c0,afade=t=in:st=0:d=0.04,afade=t=out:st={fade_out:.3f}:d=0.35[vo];"
             f"[1:a]atrim=start={float(music.get('start', 0)):.2f},asetpts=PTS-STARTPTS,aresample=44100,"
