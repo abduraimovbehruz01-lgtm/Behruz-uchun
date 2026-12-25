@@ -9,6 +9,8 @@ import time
 
 import aiohttp
 
+import syujet
+
 log = logging.getLogger("gemini")
 # Bot ish holati xabariga yozish uchun (masalan «Gemini band, kutyapman…»): bot vazifa ichida o'rnatadi
 NOTIFY = contextvars.ContextVar("gemini_notify", default=None)
@@ -154,7 +156,7 @@ def scene_prompt(name, k, n, start, length):
         "- \"lahzalar\": the plot moments in chronological order, spread over the WHOLE audio from start to end: "
         f"AT LEAST {n_lo} different moments, more where the action is dense. For each: \"vaqt\" — timestamp FROM THE START OF THIS AUDIO FILE (H:MM:SS); \"voqea\" — "
         "2–3 clear sentences: who does what, why, what changes, plus one concrete detail (what is said, an object, a "
-        "feeling); \"ball\" — how gripping this moment is for a viewer who has never seen the movie, 1–10 (9–10 only "
+        "feeling). Be specific: never write «important news», «a serious conversation» or «discuss plans» — say WHAT the news, the quarrel or the plan is, or skip the moment; \"ball\" — how gripping this moment is for a viewer who has never seen the movie, 1–10 (9–10 only "
         "for shocks, reveals, fights, chases, deadly danger, betrayal, very funny or heart-breaking scenes; 1–4 for "
         "calm talk and transitions; be strict and use the whole scale); \"kuchli\" — true if especially dramatic, scary, "
         "emotional or action-packed.\n"
@@ -240,7 +242,7 @@ def teaser_moments(moments, duration):
     return early if len(early) >= 5 else moments
 
 
-def plan_prompt(name, duration, moments, variant=0, summary="", characters=None):
+def plan_prompt(name, duration, moments, variant=0, summary="", characters=None, plot=None):
     chars = "\n".join(f"- {c['ism']}: {c['kim']}" for c in (characters or [])[:25])
     return (
         "You are the head writer of an Uzbek Instagram channel that makes movie teasers. Prepare the story PLAN for a "
@@ -249,10 +251,15 @@ def plan_prompt(name, duration, moments, variant=0, summary="", characters=None)
         + (f"Notes about the movie made by listening to its sound (may be vague or partly wrong):\n{summary}\n" if summary else "")
         + (f"Characters heard:\n{chars}\n" if chars else "")
         + "Moments with timestamps:\n" + moment_lines(teaser_moments(moments, duration)) + "\n\n"
-        "First work out which movie this is: compare the title (it may be a translated title) with the character names "
+        + (("THE REAL PLOT of this work from an encyclopedia (this is the truth; the notes above are only a rough guess by "
+            f"ear):\n{plot['matn']}\n\nTake the hero, the conflict, the secret and the moments from the real plot, and use the "
+            "moments above only to find the timestamps. If the article describes a whole series and the video is one episode, use "
+            "the article to understand who is who, and take the events from the moments. The article tells the ending: you must "
+            "not reveal it, nor anything from the last third of the plot.\n") if plot else
+           "First work out which movie this is: compare the title (it may be a translated title) with the character names "
         "and events. If you recognise it with certainty, use what you know about its real plot to understand who is who, "
-        "what the main conflict is and what the vague notes really mean. If you are not certain, rely only on the notes.\n"
-        "Then fill in, in Uzbek (Latin script), concretely, never with general words:\n"
+        "what the main conflict is and what the vague notes really mean. If you are not certain, rely only on the notes.\n")
+        + "Fill in, in Uzbek (Latin script), concretely, never with general words:\n"
         "- \"qahramon\": the ONE main hero: name, who he/she is (one short phrase);\n"
         "- \"oldingi_hayoti\": what his/her life was like before the story starts, one sentence with a concrete detail;\n"
         "- \"burilish\": the exact event that turns this life upside down;\n"
@@ -262,7 +269,7 @@ def plan_prompt(name, duration, moments, variant=0, summary="", characters=None)
         "- \"sir\": the secret or discovery that makes the story unusual. It must be hinted at, not told;\n"
         "- \"zarbalar\": exactly 3–4 of the most gripping moments that belong to this ONE storyline, in chronological "
         "order, each more tense than the previous: \"vaqt\" — timestamp from the list above, \"voqea\" — what happens "
-        "(who does what to whom, with a concrete detail), \"uzilish\" — at which point we stop telling so that the viewer "
+        "(who does what to whom, with a concrete detail; if there is news, a secret or a plan, say exactly WHAT it is), \"uzilish\" — at which point we stop telling so that the viewer "
         "wants to know the rest. No party, walk or conversation scenes unless something decisive happens in them;\n"
         "- \"savol\": the biggest question of the story that the viewer must be left with. Never reveal the ending;\n"
         "- \"nomi\": the movie title as Uzbek viewers know it (internal use only);\n"
@@ -296,6 +303,10 @@ STORY_RULES = (
     "- Forbidden: general sentences without an event («kelajak haqida o‘ylashadi», «vaqtni chog‘ qilishadi», «muhim xabarni "
     "yetkazadi», «jiddiy mavzuda gaplashishadi», «hayratda qoladi»). If something is important, SAY what it is.\n"
     "- Forbidden: listing scenes, introducing people who do not matter for this story, more than 3 names.\n"
+    "- Forbidden: empty mystery words instead of facts («sirli», «xavfli rejalar», «hayotini ostin-ustun qiladigan xabar», "
+    "«qo‘rqinchli sirlar», «shafqatsiz sinovlar»). Give the fact itself, hide only the outcome.\n"
+    "- The last sentence is not a general question («yengib o‘ta oladimi?»), but a concrete event broken off half-way.\n"
+    "- If the plot touches adult topics, name them tactfully in one neutral word, without details.\n"
     "- Natural spoken Uzbek as a good storyteller would say it to a friend; present tense; -moqda forms are too bookish. "
     "Write o‘ and g‘ with the ‘ sign. No greetings, no emojis, no advertising («albatta ko‘ring»).\n"
     "- Do not mention any movie title.\n")
@@ -601,11 +612,12 @@ class Gemini:
         """Qiziqtiruvchi matn: 1) hikoya rejasi, 2) reja bo'yicha matn, 3) muharrir tekshirib tuzatadi (1–2 marta),
         4) har gapga kadr tanlanadi. Qaytaradi: {"nomi", "jumlalar": [{matn, boshlanish, tugash}], "izoh", ...}."""
         lo, hi = script_words(target_sec)
+        plot = await syujet.find(self, session, name, duration, moments, summary, characters)
 
         async def ask(prompt, schema, temp, **k):
-            return await self.generate_json(session, [{"text": prompt}], schema, temperature=temp, timeout=240, **k)
+            return await self.generate_json(session, [{"text": prompt}], schema, temperature=temp, timeout=80, **k)
 
-        plan = await ask(plan_prompt(name, duration, moments, variant, summary, characters), PLAN_SCHEMA,
+        plan = await ask(plan_prompt(name, duration, moments, variant, summary, characters, plot), PLAN_SCHEMA,
                          0.9 if variant else 0.5, prefer_strong=True)
         log.info("reja: %s", re.sub(r"\s+", " ", plan_text(plan))[:1500])
         text = _sentences(await ask(story_prompt(plan, lo, hi), STORY_SCHEMA, 0.9, prefer_strong=True))

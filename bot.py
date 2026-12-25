@@ -3020,7 +3020,7 @@ async def tts_selftest():
         shutil.rmtree(os.path.join(WORK_DIR, "tts_selftest"), ignore_errors=True)
 
 
-MATN_TEST_VER = 1
+MATN_TEST_VER = 2
 
 
 async def matn_selftest():
