@@ -375,7 +375,7 @@ def fact_prompt(sentences, plot, moments, duration):
         + "\n\nFor every such sentence: \"n\" — its number, \"sabab\" — what is invented (in Uzbek), \"tuzatish\" — a replacement "
         "sentence in Uzbek in the same lively style that uses only real facts from the sources and fits between its neighbours "
         "(empty string if the sentence should simply be removed). If the LAST sentence is wrong, replace it with a real event of the "
-        "movie broken off half-way. Never reveal the ending. Everything correct — an empty list.")
+        "movie broken off half-way. Never reveal the ending. A replacement must never mention nudity, undressing or anything sexual. Everything correct — an empty list.")
 
 
 def visual_prompt(sentences, plan, moments, duration):
@@ -398,10 +398,21 @@ FILLER = re.compile(r"ostin.?ustun|tubdan o.zgar|butunlay o.zgar|o.zgarib ket|ch
                     r"kutilmagan voqea|hammasi o.zgar|moqda(?:lar)?\b", re.I)
 
 
+# Yalang'ochlik va behayo gaplar matnda bo'lmaydi (Instagram qoidasi; qahramon maktab o'quvchisi bo'lishi ham mumkin)
+INDECENT = re.compile(r"yechin|yalang.och|kiyim\w* (?:ol|yech)|porno|erotik|jinsiy|shahvoniy|behayo|to.shak|striptiz", re.I)
+
+
+def decent(sentences):
+    """Behayo gaplarni olib tashlaydi."""
+    return [t for t in sentences if not INDECENT.search(t)]
+
+
 def lint(sentences):
     """Bo'sh gaplar va bo'sh tugash: muharrirga aniq ko'rsatma ro'yxati."""
     res = [f"{i + 1}-gap bo'sh ibora bilan yozilgan («{m.group(0)}»): o'rniga aniq harakat yoki fakt yoz, bo'lmasa gapni o'chir"
            for i, t in enumerate(sentences) for m in [FILLER.search(t)] if m]
+    res += [f"{i + 1}-gapda behayo narsa bor («{m.group(0)}»): uni butunlay boshqa voqeaga almashtir"
+            for i, t in enumerate(sentences) for m in [INDECENT.search(t)] if m]
     if sentences:
         e = sentences[-1]
         if e.rstrip().endswith("?") or re.search(r"o.ylay|o.yla[bn]|bilmay|qutul|erish|omon", e, re.I):
@@ -730,6 +741,12 @@ class Gemini:
             if len(new) < 6:
                 break
             text = new
+        clean = decent(text)
+        if len(clean) < len(text):
+            log.info("behayo gaplar olib tashlandi: %d ta", len(text) - len(clean))
+            text = clean
+        if len(text) < 2:
+            raise GeminiError(0, "matn chiqmadi", retryable=True)
         times = await self.pick_visuals(session, text, plan, moments, duration)
         spare = [z.get("vaqt") for z in plan.get("zarbalar") or []] or ["0:05:00"]
         out = []
