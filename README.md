@@ -188,7 +188,7 @@ PDF sahifalari rasmga aylantiriladi (300 sahifagacha). Juda uzun sahifalar (webt
 | `ENC_THREADS` | x264 oqimlari (standart 1 — bepul serverda tezlikka ta’sir qilmaydi, xotirani tejaydi) | yo‘q |
 | `PLAIN_MIN_SEC`, `PLAIN_MAX_SEC` | Oddiy video uzunligi chegarasi (45 va 120 soniya) | yo‘q |
 | `PLAIN_MUSIC_RMS` | Oddiy videoda qo‘shiq balandligi, dBFS (standart −19; kattaroq — balandroq) | yo‘q |
-| `PLAIN_DUCK_DB` | Personajlar gapirganda qo‘shiq necha dB pasayadi (standart 5; 0 — umuman pasaymaydi) | yo‘q |
+| `PLAIN_DUCK_DB` | Personajlar gapirganda qo‘shiq necha dB pasayadi (standart 0 — pasaymaydi, doim bir xil) | yo‘q |
 | `PLAIN_VOICE_RMS` | Personajlar ovozi balandligi, dBFS (standart −15) | yo‘q |
 | `DIALOG_FILTER` | Stereo kinodan personajlar ovozini ajratuvchi ffmpeg filtri (standart `dialoguenhance=original=0:enhance=1:voice=8`; `0` — ajratmasdan) | yo‘q |
 | `PLAIN_BG` | `1` — eski usul: kinoning to‘liq ovozi qoladi, qo‘shiq orqada past (`PLAIN_MUSIC_DB`, standart −9) | yo‘q |
@@ -206,4 +206,4 @@ Render’da Docker xizmat sifatida ishlaydi. Bepul tarif (0.15 CPU, 512 MB) da 2
 Server ish o‘rtasida kutilmaganda o‘chsa (masalan, xotira yetmay), qayta yonganda bot «⚠️ Server qayta ishga tushdi… «🔁 Davom ettirish»» deb xabar beradi (og‘ir ish belgisi qadalgan ro‘yxatda saqlanadi).
 Bepul tarifda server 15 daqiqa jim tursa uxlaydi. 2026-yil 19-dekabrdan beri Telegram xabari uxlagan serverni uyg‘otmayapti (xabar Telegram navbatida qoladi), shuning uchun bot o‘zini doim uyg‘oq ushlab turadi: har 4 daqiqada o‘z manziliga so‘rov yuboradi (`KEEP_AWAKE=1`, standart). Bepul tarifning oylik 750 soati shu bitta xizmatga yetadi (31 kunlik oy — 744 soat); hisobga boshqa bepul xizmat qo‘shilsa, soat yetmay qoladi. `KEEP_AWAKE=0` — eski holat: faqat ish ketayotganda va oxirgi ishdan keyin 3 soat. Ishga tushganda Telegram navbatida kutib qolgan xabarlar soni va Telegram’ning oxirgi xatosi logga yoziladi. Kino fayli faqat ish davomida saqlanadi, keyin o‘chiriladi.
 
-Qo‘shiq balandligi: `PLAIN_MUSIC_LUFS` (-14.5, oddiy video), `STORY_MUSIC_LUFS` (-17, hikoya), `PLAIN_DUCK_DB` (9 — gap paytida pasayishi). Qo‘shiqning videoda chaladigan bo‘lagi o‘lchanadi, bassi kuchlisi telefon karnayi uchun qo‘shimcha ko‘tariladi.
+Qo‘shiq balandligi: `PLAIN_MUSIC_LUFS` (-17, oddiy video), `STORY_MUSIC_LUFS` (-21, hikoya), `PLAIN_DUCK_DB` (0 — qo‘shiq gap paytida ham pasaymaydi). Qo‘shiqning videoda chaladigan bo‘lagi o‘lchanadi, bassi kuchlisi telefon karnayi uchun qo‘shimcha ko‘tariladi.

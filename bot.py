@@ -1220,8 +1220,8 @@ async def refine_bounds(job, cand):
 
 
 async def plain_job(job, new=False):
-    """Oddiy video: Gemini tanlagan eng qiziq sahna effektsiz kesiladi. Ovoz: qo'shiq doim bir xil balandlikda, faqat
-    personajlar gapirganda biroz pasayadi; kinodan faqat personajlar ovozi qoladi (video.plain_voice_mix)."""
+    """Oddiy video: Gemini tanlagan eng qiziq sahna effektsiz kesiladi. Ovoz: qo'shiq doim bir xil balandlikda,
+    gap paytida ham pasaymaydi; kinodan faqat personajlar ovozi qoladi (video.plain_voice_mix)."""
     if not await pullik.video_start(job):
         return
     job.busy = "plain"

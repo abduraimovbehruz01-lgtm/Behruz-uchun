@@ -734,7 +734,7 @@ async def _mix_encode(video_path, inputs, fc, total, out, target, lo, hi):
 async def final_mux(video_path, bg_wav, voice_path, v_start, v_end, total, out, voice_db=-20.0, target=-14.0,
                     music=None, size=None):
     """Tayyor sahnalar (nusxalanadi, qayta kodlanmaydi) + sizning ovozingiz + kino ovozi + (bo'lsa) musiqa.
-    Kino ovozi va musiqa siz gapirganda pasayadi. Umumiy balandlik Instagram me'yoriga (≈ -14 LUFS) keltiriladi.
+    Kino ovozi siz gapirganda pasayadi, musiqa doim bir xil. Umumiy balandlik Instagram me'yoriga (≈ -14 LUFS) keltiriladi.
     music: {"path": fayl, "start": soniya, "gain_db": dB}"""
     gain = max(-12.0, min(24.0, -15.0 - float(voice_db)))
     total = float(total)
@@ -743,7 +743,7 @@ async def final_mux(video_path, bg_wav, voice_path, v_start, v_end, total, out, 
     fc = (
         f"[1:a]atrim=start={v_start:.3f}:end={v_end:.3f},asetpts=PTS-STARTPTS,"
         "aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,highpass=f=80,"
-        f"volume={gain:.1f}dB,acompressor=threshold=0.08:ratio=3:attack=8:release=200:makeup=2,"
+        f"volume={gain:.1f}dB,acompressor=threshold=0.08:ratio=3:attack=8:release=200:makeup=2.8,"
         f"apad=whole_dur={total:.3f},asplit={3 if music else 2}[vo][sc]{'[sc2]' if music else ''};"
         f"[0:a]aformat=sample_fmts=fltp:channel_layouts=stereo,volume={bg_vol}[bg0];"
         "[bg0][sc]sidechaincompress=threshold=0.02:ratio=10:attack=15:release=400[bga];"
@@ -752,9 +752,9 @@ async def final_mux(video_path, bg_wav, voice_path, v_start, v_end, total, out, 
         mg = await music_gain(music, total, STORY_MUSIC_LUFS, max(-30.0, min(20.0, float(music.get("gain_db", 0.0)))))
         fc += (
             f"[2:a]atrim=start={float(music.get('start', 0)):.2f},asetpts=PTS-STARTPTS,aresample=44100,"
-            f"aformat=sample_fmts=fltp:channel_layouts=stereo,volume={mg:.1f}dB,"
+            f"aformat=sample_fmts=fltp:channel_layouts=stereo,volume={mg:.1f}dB,{MUSIC_ROOM},"
             f"afade=t=in:st=0:d=1.5,afade=t=out:st={max(0.0, total - 2.5):.2f}:d=2.5,atrim=end={total:.3f}[mu0];"
-            "[mu0][sc2]sidechaincompress=threshold=0.04:ratio=3.5:attack=30:release=700[mua];"
+            "[mu0][sc2]sidechaincompress=threshold=0.04:ratio=1:attack=30:release=700[mua];"
             "[vo][bga][mua]amix=inputs=3:duration=first:normalize=0,"
         )
     else:
@@ -770,20 +770,22 @@ async def final_mux(video_path, bg_wav, voice_path, v_start, v_end, total, out, 
 PLAIN_MUSIC_DB = float(os.environ.get("PLAIN_MUSIC_DB", "-9"))  # (eski usul) qo'shiq kino ovozidan shuncha past
 
 # ---------------- Oddiy video: qo'shiq + faqat personajlar ovozi ----------------
-# Qo'shiq doim bir xil balandlikda turadi va faqat personajlar gapirganda biroz (PLAIN_DUCK_DB) pasayadi.
+# Qo'shiq doim bir xil balandlikda turadi va gap paytida ham pasaymaydi (PLAIN_DUCK_DB=0).
 # Kinoning orqa fon ovozi (musiqasi, shovqin, portlashlar) eshitilmaydi: kinodan faqat personajlar ovozi olinadi —
 # 5.1 kinoda markaziy kanal (dialog o'sha yerda), stereoda esa markaz ajratiladi (gap odatda o'rtada, orqa fon
 # musiqasi chap-o'ngga yoyilgan) — va u ham faqat gap paytida eshitiladi. Gap joylarini Silero VAD topadi (vad.py).
 # Qo'shiqsiz videoda (yoki PLAIN_BG=1 bo'lsa) kino ovozi avvalgidek to'liq qoladi.
 PLAIN_BG = os.environ.get("PLAIN_BG", "0").strip().lower() in ("1", "on", "ha", "yes", "true")
-PLAIN_MUSIC_LUFS = float(os.environ.get("PLAIN_MUSIC_LUFS", "-14.5"))  # oddiy videoda qo'shiq (quloq eshitadigan balandlik)
-STORY_MUSIC_LUFS = float(os.environ.get("STORY_MUSIC_LUFS", "-17"))  # hikoyada qo'shiq; diktor gapirganda o'zi pasayadi
+PLAIN_MUSIC_LUFS = float(os.environ.get("PLAIN_MUSIC_LUFS", "-17"))  # oddiy videoda qo'shiq (quloq eshitadigan balandlik)
+STORY_MUSIC_LUFS = float(os.environ.get("STORY_MUSIC_LUFS", "-21"))  # hikoyada qo'shiq: doim bir xil, diktor ustida
 PLAIN_MUSIC_RMS = float(os.environ.get("PLAIN_MUSIC_RMS", "-19"))  # qo'shiq balandligi (dBFS, butun qo'shiq o'rtachasi)
-PLAIN_DUCK_DB = float(os.environ.get("PLAIN_DUCK_DB", "9"))        # personajlar gapirganda qo'shiq shuncha pasayadi
+PLAIN_DUCK_DB = float(os.environ.get("PLAIN_DUCK_DB", "0"))        # gapda qo'shiq pasayishi; 0 — doim bir xil (egasi so'ragan)
 PLAIN_VOICE_RMS = float(os.environ.get("PLAIN_VOICE_RMS", "-15"))  # personajlar ovozi (gap paytida, dBFS)
 # personajlar gapi: past aytilgan so'zlar ko'tariladi (kompressor), undoshlar aniqroq (3 kHz) — qo'shiq ostida ham tushunarli
 VOICE_CLEAR = os.environ.get("VOICE_CLEAR", "equalizer=f=3000:t=q:w=1:g=3,"
-                             "acompressor=threshold=0.07:ratio=3:attack=6:release=180:makeup=3.4")
+                             "acompressor=threshold=0.07:ratio=4:attack=5:release=180:makeup=5")
+# qo'shiqda gap chastotalari doimiy ozroq kesiladi: balandligi tushib-chiqmaydi, gap esa yopilmaydi
+MUSIC_ROOM = os.environ.get("MUSIC_ROOM", "equalizer=f=2200:t=q:w=0.7:g=-5")
 DIALOG_FILTER = os.environ.get("DIALOG_FILTER", "dialoguenhance=original=0:enhance=1:voice=8")
 DIALOG_FILTER = "" if DIALOG_FILTER.strip().lower() in ("", "0", "off", "yo'q") else DIALOG_FILTER
 DIALOG_DELAY = 1536   # dialoguenhance kechikishi, namunada (44.1/48 kHz da FFT 2048 − 512): kesib tashlanadi
@@ -988,7 +990,7 @@ async def plain_voice_mix(video_path, movie_wav, total, out, music, target=-14.0
             "[2:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=mono[g];"
             f"[v0][g]amultiply,pan=stereo|c0=c0|c1=c0,afade=t=in:st=0:d=0.04,afade=t=out:st={fade_out:.3f}:d=0.35[vo];"
             f"[1:a]atrim=start={float(music.get('start', 0)):.2f},asetpts=PTS-STARTPTS,aresample=44100,"
-            f"aformat=sample_fmts=fltp:channel_layouts=stereo,volume={mg:.1f}dB,"
+            f"aformat=sample_fmts=fltp:channel_layouts=stereo,volume={mg:.1f}dB,{MUSIC_ROOM},"
             f"afade=t=in:st=0:d=1.5,afade=t=out:st={max(0.0, total - 2.5):.2f}:d=2.5,atrim=end={total:.3f}[mu0];"
             "[3:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=mono,pan=stereo|c0=c0|c1=c0[k];"
             "[mu0][k]amultiply[mu];"
