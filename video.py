@@ -680,6 +680,28 @@ async def measure_lufs(path):
     return float(m[-1]) if m else None
 
 
+async def music_gain(music, total, target, fallback):
+    """Qo'shiqning AYNAN videoda chaladigan bo'lagini quloq eshitadigan balandlikda (LUFS) target ga keltiradigan dB.
+    O'rtacha kuch (RMS) bassi kuchli qo'shiqda aldaydi: raqam baland, quloqqa esa past. Telefon karnayi ~150 Hz dan
+    pastni chiqarmaydi, shuning uchun bassiz ham o'lchanadi va kamini shu qadar (ko'pi bilan 4 dB) qoplaymiz."""
+    async def lufs(pre):
+        _, err = await run(["ffmpeg", "-nostdin", "-v", "info", "-stream_loop", "-1", "-ss",
+                            f"{float(music.get('start', 0)):.2f}", "-t", f"{float(total):.2f}", "-i", music["path"],
+                            "-map", "0:a:0", "-af", pre + "ebur128=framelog=quiet", "-f", "null", "-"], timeout=600)
+        m = re.findall(r"I:\s*(-?[\d.]+)\s*LUFS", err.decode("utf-8", "ignore"))
+        return float(m[-1]) if m else -70.0
+    try:
+        full, phone = await lufs(""), await lufs("highpass=f=150,highpass=f=150,")
+        if full > -60:
+            g = max(-30.0, min(20.0, target - full + max(0.0, min(4.0, full - phone))))
+            log.info("qo'shiq balandligi: %.1f LUFS (telefonda %.1f) → %+.1f dB; eski usulda %+.1f dB", full, phone, g,
+                     fallback)
+            return g
+    except FFError as e:
+        log.warning("qo'shiq balandligi o'lchanmadi: %r", e)
+    return fallback
+
+
 LIMITER = "alimiter=limit=0.84:attack=5:release=60:level=false"
 
 
@@ -727,12 +749,12 @@ async def final_mux(video_path, bg_wav, voice_path, v_start, v_end, total, out, 
         "[bg0][sc]sidechaincompress=threshold=0.02:ratio=10:attack=15:release=400[bga];"
     )
     if music:
-        mg = max(-30.0, min(20.0, float(music.get("gain_db", 0.0))))
+        mg = await music_gain(music, total, STORY_MUSIC_LUFS, max(-30.0, min(20.0, float(music.get("gain_db", 0.0)))))
         fc += (
             f"[2:a]atrim=start={float(music.get('start', 0)):.2f},asetpts=PTS-STARTPTS,aresample=44100,"
             f"aformat=sample_fmts=fltp:channel_layouts=stereo,volume={mg:.1f}dB,"
             f"afade=t=in:st=0:d=1.5,afade=t=out:st={max(0.0, total - 2.5):.2f}:d=2.5,atrim=end={total:.3f}[mu0];"
-            "[mu0][sc2]sidechaincompress=threshold=0.06:ratio=2.5:attack=40:release=600[mua];"
+            "[mu0][sc2]sidechaincompress=threshold=0.08:ratio=2:attack=40:release=600[mua];"
             "[vo][bga][mua]amix=inputs=3:duration=first:normalize=0,"
         )
     else:
@@ -754,8 +776,10 @@ PLAIN_MUSIC_DB = float(os.environ.get("PLAIN_MUSIC_DB", "-9"))  # (eski usul) qo
 # musiqasi chap-o'ngga yoyilgan) — va u ham faqat gap paytida eshitiladi. Gap joylarini Silero VAD topadi (vad.py).
 # Qo'shiqsiz videoda (yoki PLAIN_BG=1 bo'lsa) kino ovozi avvalgidek to'liq qoladi.
 PLAIN_BG = os.environ.get("PLAIN_BG", "0").strip().lower() in ("1", "on", "ha", "yes", "true")
+PLAIN_MUSIC_LUFS = float(os.environ.get("PLAIN_MUSIC_LUFS", "-14.5"))  # oddiy videoda qo'shiq (quloq eshitadigan balandlik)
+STORY_MUSIC_LUFS = float(os.environ.get("STORY_MUSIC_LUFS", "-17"))  # hikoyada qo'shiq; diktor gapirganda o'zi pasayadi
 PLAIN_MUSIC_RMS = float(os.environ.get("PLAIN_MUSIC_RMS", "-19"))  # qo'shiq balandligi (dBFS, butun qo'shiq o'rtachasi)
-PLAIN_DUCK_DB = float(os.environ.get("PLAIN_DUCK_DB", "5"))        # personajlar gapirganda qo'shiq shuncha pasayadi
+PLAIN_DUCK_DB = float(os.environ.get("PLAIN_DUCK_DB", "3.5"))        # personajlar gapirganda qo'shiq shuncha pasayadi
 PLAIN_VOICE_RMS = float(os.environ.get("PLAIN_VOICE_RMS", "-15"))  # personajlar ovozi (gap paytida, dBFS)
 DIALOG_FILTER = os.environ.get("DIALOG_FILTER", "dialoguenhance=original=0:enhance=1:voice=8")
 DIALOG_FILTER = "" if DIALOG_FILTER.strip().lower() in ("", "0", "off", "yo'q") else DIALOG_FILTER
@@ -952,7 +976,8 @@ async def plain_voice_mix(video_path, movie_wav, total, out, music, target=-14.0
                           pad=(0.15, 0.3), ramp=(0.35, 0.9), join=1.2)
     try:
         vg = max(-12.0, min(24.0, PLAIN_VOICE_RMS - vrms)) if segs else 0.0
-        mg = max(-40.0, min(20.0, PLAIN_MUSIC_RMS - float(music.get("rms", -20.0))))
+        mg = await music_gain(music, total, PLAIN_MUSIC_LUFS,
+                              max(-40.0, min(20.0, PLAIN_MUSIC_RMS - float(music.get("rms", -20.0)))))
         fade_out = max(0.0, total - 0.35)
         # kirishlar: [0] personajlar ovozi, [1] qo'shiq, [2] gap «darvozasi», [3] qo'shiq pasayishi
         fc = (
@@ -968,7 +993,7 @@ async def plain_voice_mix(video_path, movie_wav, total, out, music, target=-14.0
         )
         inputs = [([], voice), (["-stream_loop", "-1"], music["path"]), ([], gate), ([], duck)]
         await _mix_encode(video_path, inputs, fc, total, out, target, -10.0, 14.0)
-        log.info("oddiy video ovozi: personajlar %+.1f dB, qo'shiq %+.1f dB (gapda −%.0f dB)", vg, mg, PLAIN_DUCK_DB)
+        log.info("oddiy video ovozi: personajlar %+.1f dB, qo'shiq %+.1f dB (gapda −%.1f dB)", vg, mg, PLAIN_DUCK_DB)
     finally:
         for f in (gate, duck):
             try:
