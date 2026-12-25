@@ -129,7 +129,7 @@ async def ask(gem, session, frames):
     try:
         parts = [{"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(sheet(frames)).decode()}},
                  {"text": PROMPT}]
-        d = await gem.generate_json(session, parts, SCHEMA, temperature=0.0, timeout=60, budget=90, max_wait=0)
+        d = await gem.generate_json(session, parts, SCHEMA, temperature=0.0, timeout=60, budget=90, max_wait=0, light=True)
         res = {int(x["n"]) - 1: str(x.get("tur") or "reklama") for x in d.get("yomon") or []
                if 1 <= int(x.get("n") or 0) <= len(frames)}
     except asyncio.CancelledError:

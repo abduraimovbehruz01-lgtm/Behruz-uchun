@@ -436,30 +436,12 @@ def end_note(job, end):
 
 
 async def write_checked(job):
-    """Qiziqtiruvchi matn yozdiradi; juda qisqa yoki uzun chiqsa — ko'pi bilan 2 marta qayta yozdiradi va kerakli
-    uzunlikka eng yaqinini oladi (video 2 daqiqadan oshmasin)."""
-    lo, hi = gemini.script_words(job.target_sec)
-
-    async def write(**k):
-        res = await gem.write_script(HTTP, job.name, job.duration, job.moments, job.variant, job.target_sec,
-                                     job.summary, job.characters, **k)
-        return res, sum(len((x.get("matn") or "").split()) for x in res.get("jumlalar") or [])
-
-    def miss(w):
-        return max(0, lo * 0.9 - w, w - hi * 1.05)
-
-    res, words = await write()
-    for _ in range(2):
-        if not miss(words):
-            break
-        log.info("matn uzunligi mos emas: %d so'z (kerak %d–%d) — qayta yozdiriladi", words, lo, hi)
-        try:
-            res2, w2 = await write(**({"too_short": words} if words < lo else {"too_long": words}))
-            if len(res2.get("jumlalar") or []) >= 2 and miss(w2) < miss(words):
-                res, words = res2, w2
-        except Exception as e:
-            log.warning("qayta yozish bo'lmadi: %r", e)
-    log.info("matn: %d so'z, %d gap", words, len(res.get("jumlalar") or []))
+    """Qiziqtiruvchi matn: reja → matn → muharrir → kadrlar (gemini.write_script)."""
+    res = await gem.write_script(HTTP, job.name, job.duration, job.moments, job.variant, job.target_sec,
+                                 job.summary, job.characters)
+    items = res.get("jumlalar") or []
+    log.info("matn: %d so'z, %d gap, model %s", gemini.count_words([x.get("matn") or "" for x in items]), len(items),
+             gem.last_good)
     return res
 
 
@@ -3038,6 +3020,31 @@ async def tts_selftest():
         shutil.rmtree(os.path.join(WORK_DIR, "tts_selftest"), ignore_errors=True)
 
 
+MATN_TEST_VER = 1
+
+
+async def matn_selftest():
+    """Yangi matn usulini egasining oxirgi kinosida bir marta sinaydi. Natija faqat logda, chatga hech narsa yozilmaydi."""
+    await asyncio.sleep(100)
+    if not (GEMINI_API_KEY and OWNER_IDS):
+        return
+    oid = next(iter(OWNER_IDS))
+    try:
+        lib = await music.load(bot, oid, WORK_DIR)
+        j = lib.get("job") or {}
+        if lib.get("_tmp") or lib.get("matn_test") == MATN_TEST_VER or not j.get("moments") or JOBS:
+            return
+        lib["matn_test"] = MATN_TEST_VER
+        music.save_soon(bot, oid)
+        dur = max(m["t"] for m in j["moments"]) * 1.03
+        res = await gem.write_script(HTTP, j.get("name") or "", dur, j["moments"], 0, DEFAULT_LEN, j.get("summary") or "",
+                                     j.get("characters") or [])
+        for x in res["jumlalar"]:
+            log.info("matn sinovi | %s–%s | %s", x["boshlanish"], x["tugash"], x["matn"])
+    except Exception as e:
+        log.warning("matn sinovi o'tmadi: %r", e)
+
+
 async def on_startup():
     global HTTP, ELEVEN_STATUS
     os.makedirs(WORK_DIR, exist_ok=True)
@@ -3046,6 +3053,7 @@ async def on_startup():
     pullik.start()
     await check_gemini()
     asyncio.create_task(tts_selftest())
+    asyncio.create_task(matn_selftest())
     if ELEVEN_KEY:
         ok, info = await eleven.check(HTTP, ELEVEN_KEY)
         ELEVEN_STATUS = ("ishlaydi ✅ " if ok else "xato: ") + info

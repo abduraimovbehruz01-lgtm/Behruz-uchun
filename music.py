@@ -477,7 +477,7 @@ async def analyse(gem, http, path, workdir, key):
         try:
             parts = [{"file_data": {"mime_type": up.get("mimeType") or "audio/mpeg", "file_uri": up["uri"]}},
                      {"text": MOOD_PROMPT}]
-            data = await gem.generate_json(http, parts, MOOD_SCHEMA, temperature=0.2, timeout=180, max_wait=120)
+            data = await gem.generate_json(http, parts, MOOD_SCHEMA, temperature=0.2, timeout=180, max_wait=120, light=True)
         finally:
             await gem.delete(http, up.get("name"))
         info.update({
@@ -658,7 +658,7 @@ async def pick(gem, http, lib, title, script_text, exclude=None, genres=None, mo
                   "horror and thrillers, energetic or epic for action and adventure, sad or warm for drama, romantic "
                   "for romance, light and playful for comedy and animation. "
                   "Answer with \"tanlov\" (the option number) and a short Uzbek \"sabab\".")
-        data = await gem.generate_json(http, [{"text": prompt}], PICK_SCHEMA, temperature=0.3, timeout=90,
+        data = await gem.generate_json(http, [{"text": prompt}], PICK_SCHEMA, temperature=0.3, timeout=90, light=True,
                                        max_wait=30)
         k = int(data.get("tanlov") or 0) - 1
         if 0 <= k < len(pool):

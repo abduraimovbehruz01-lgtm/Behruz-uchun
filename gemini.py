@@ -116,31 +116,6 @@ SCENE_SCHEMA = {
     "required": ["qisqacha", "qahramonlar", "lahzalar"],
 }
 
-SCRIPT_SCHEMA = {
-    "type": "OBJECT",
-    "properties": {
-        "nomi": {"type": "STRING"},
-        "jumlalar": {
-            "type": "ARRAY",
-            "items": {
-                "type": "OBJECT",
-                "properties": {
-                    "matn": {"type": "STRING"},
-                    "boshlanish": {"type": "STRING"},
-                    "tugash": {"type": "STRING"},
-                },
-                "required": ["matn", "boshlanish", "tugash"],
-            },
-        },
-        "izoh": {"type": "STRING"},
-        "heshteglar": {"type": "ARRAY", "items": {"type": "STRING"}},
-        "turi": {"type": "STRING", "enum": ["kino", "anime"]},
-        "janr": {"type": "ARRAY", "items": {"type": "STRING", "enum": GENRES}},
-        "kayfiyat": {"type": "STRING"},
-    },
-    "required": ["nomi", "jumlalar", "izoh", "heshteglar", "turi", "janr", "kayfiyat"],
-}
-
 GENRE_SCHEMA = {
     "type": "OBJECT",
     "properties": {
@@ -191,10 +166,72 @@ def scene_prompt(name, k, n, start, length):
 WORDS_PER_SEC = 1.95   # diktor tezligi (o'lchangan: 220 so'z — 107 s, «Jurnalist» ohangida ~370 so'z — 188 s)
 
 
+# ---------------- Ovozli video matni: reja → matn → muharrir → kadrlar ----------------
+# Bitta katta so'rovda kuchsiz (lite) model hamma lahzani bittadan gapga aylantirib, «ro'yxat» yozib qo'yardi. Endi
+# har qadam kichik va aniq: yozuvchi model kinoning hamma lahzasini emas, faqat tanlangan rejani ko'radi.
+
+PLAN_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {
+        "nomi": {"type": "STRING"},
+        "qahramon": {"type": "STRING"},
+        "oldingi_hayoti": {"type": "STRING"},
+        "burilish": {"type": "STRING"},
+        "istagi": {"type": "STRING"},
+        "tosiq": {"type": "STRING"},
+        "xavf": {"type": "STRING"},
+        "sir": {"type": "STRING"},
+        "zarbalar": {"type": "ARRAY", "items": {"type": "OBJECT", "properties": {
+            "vaqt": {"type": "STRING"}, "voqea": {"type": "STRING"}, "uzilish": {"type": "STRING"}},
+            "required": ["vaqt", "voqea", "uzilish"]}},
+        "savol": {"type": "STRING"},
+        "izoh": {"type": "STRING"},
+        "heshteglar": {"type": "ARRAY", "items": {"type": "STRING"}},
+        "turi": {"type": "STRING", "enum": ["kino", "anime"]},
+        "janr": {"type": "ARRAY", "items": {"type": "STRING", "enum": GENRES}},
+        "kayfiyat": {"type": "STRING"},
+    },
+    "required": ["nomi", "qahramon", "oldingi_hayoti", "burilish", "istagi", "tosiq", "xavf", "sir", "zarbalar", "savol",
+                 "izoh", "heshteglar", "turi", "janr", "kayfiyat"],
+}
+
+STORY_SCHEMA = {"type": "OBJECT", "properties": {"jumlalar": {"type": "ARRAY", "items": {"type": "STRING"}}},
+                "required": ["jumlalar"]}
+
+EDIT_SCHEMA = {"type": "OBJECT", "properties": {
+    "kamchiliklar": {"type": "ARRAY", "items": {"type": "STRING"}}, "ball": {"type": "INTEGER"},
+    "jumlalar": {"type": "ARRAY", "items": {"type": "STRING"}}}, "required": ["kamchiliklar", "ball", "jumlalar"]}
+
+VISUAL_SCHEMA = {"type": "OBJECT", "properties": {"kadrlar": {"type": "ARRAY", "items": {
+    "type": "OBJECT", "properties": {"n": {"type": "INTEGER"}, "boshlanish": {"type": "STRING"},
+                                     "tugash": {"type": "STRING"}},
+    "required": ["n", "boshlanish", "tugash"]}}}, "required": ["kadrlar"]}
+
+# Uslub namunasi (o'ylab topilgan hikoya, hech qaysi kinodan emas)
+GOOD_EXAMPLE = (
+    "Bu yigit bir kechada butun shahar qidirayotgan odamga aylandi.\n"
+    "Sardor — oddiy taksi haydovchisi.\n"
+    "Uning bitta orzusi bor: kasal singlisini davolatish uchun pul yig‘ish.\n"
+    "Bir kecha mashinasiga jim-jit bir ayol o‘tiradi va orqa o‘rindiqda sumka qoldirib ketadi.\n"
+    "Sardor sumkani ochadi-yu, qo‘llari titrab ketadi.\n"
+    "Ichida singlisini o‘n marta davolatishga yetadigan pul bor.\n"
+    "Pulning ustida esa bitta surat: unda Sardorning o‘zi turibdi.\n"
+    "Demak, ayol bu mashinaga tasodifan o‘tirmagan.\n"
+    "Ertalab Sardorning eshigini notanish odamlar taqillatadi.\n"
+    "Ular pulni emas, ayolning qayerdaligini so‘rashadi.\n"
+    "Sardor rostini aytsa, ayol o‘ladi, yolg‘on gapirsa, singlisi.\n"
+    "U o‘ylashga bir daqiqa so‘raydi.\n"
+    "Shu payt telefoni jiringlaydi va go‘shakdan o‘sha ayolning ovozi keladi.\n"
+    "U atigi bitta gap aytadi, va Sardor singlisi haqida hech narsa bilmaganini tushunadi.")
+
+BAD_EXAMPLE = ("«Talaba yigit va qiz kelajak rejalari haqida o‘ylashadi. Klubda yoshlar vaqtni chog‘ qilishmoqda. Qiz telefon "
+               "orqali muhim xabarni yetkazadi. Do‘stlar uyda yig‘ilishadi.»")
+
+
 def script_words(target_sec):
     """Matnda necha so'z bo'lsin (kami, ko'pi): oxiridagi «kod» gapi va pauzalarga 12 soniya qoldiriladi."""
     w = max(40, target_sec - 12) * WORDS_PER_SEC
-    return int(w * 0.85), int(w)
+    return int(w * 0.7), int(w)
 
 
 def teaser_moments(moments, duration):
@@ -203,72 +240,114 @@ def teaser_moments(moments, duration):
     return early if len(early) >= 5 else moments
 
 
-def script_prompt(name, duration, moments, variant=0, target_sec=120, summary="", characters=None, too_short=0,
-                  too_long=0):
-    lines = moment_lines(teaser_moments(moments, duration))
+def plan_prompt(name, duration, moments, variant=0, summary="", characters=None):
     chars = "\n".join(f"- {c['ism']}: {c['kim']}" for c in (characters or [])[:25])
-    w_lo, w_hi = script_words(target_sec)
-    s_lo, s_hi = max(6, round(w_lo / 11)), max(9, round(w_hi / 9))
-    extra = "\nWrite a NEW version that differs from earlier ones (another hook and wording)." if variant else ""
-    if too_short:
-        extra += (f"\nIMPORTANT: your previous attempt had only {too_short} words — too short. This time write "
-                  f"{w_lo}–{w_hi} words in {s_lo}–{s_hi} sentences: more tension and concrete details inside the chosen "
-                  "moments, NOT more plot.")
-    if too_long:
-        extra += (f"\nIMPORTANT: your previous attempt had {too_long} words — too long. The hard limit is {w_hi} words: "
-                  "drop the weakest moment and every explaining sentence.")
     return (
-        "You write the voice-over of viral Uzbek Instagram Reels movie TEASERS. Your only goal: a person who watches "
-        "the video must badly want to find and watch the movie. This is NOT a recap and NOT a review: a viewer who "
-        "learns the whole story has no reason to watch the movie.\n"
-        f"Movie: «{name}», length {fmt_ts(duration)}.\n"
-        + (f"Summary of the movie (only for your own understanding; never retell it):\n{summary}\n" if summary else "")
-        + (f"Main characters:\n{chars}\n" if chars else "")
-        + "Moments of the movie with timestamps (movie time):\n"
-        f"{lines}\n\n"
-        "Write the narration in Uzbek (Latin script; lively spoken but correct literary Uzbek; write o‘ and g‘ "
-        f"with the ‘ sign): {w_lo}–{w_hi} words in total, NEVER more than {w_hi}.\n"
-        "Structure:\n"
-        "1) HOOK — sentence 1, at most 12 words: throw the viewer straight into the strangest, most dangerous or most "
-        "absurd situation of the story and leave a question open. Style examples (do not copy them): «Bu odam "
-        "uyg‘onganda, hamma uni o‘lgan deb hisoblardi.», «Unga atigi bitta qoida aytishgandi, u esa birinchi "
-        "kechadayoq buzdi.» Never start with «Bir bor ekan», «Bu kinoda» or a description of the place.\n"
-        "2) SITUATION — 2–3 short sentences: who the hero is, what trouble he is in and what he can lose. Nothing more.\n"
-        "3) TENSION — only 3–4 of the MOST gripping moments (highest score n/10, [KUCHLI]), each stronger than the "
-        "previous one. Bring every moment to its peak and CUT IT OFF before the outcome: never say how it was solved, "
-        "who did it or what was behind the door. Skip everything between the moments.\n"
-        "4) CLIFFHANGER — the last 1–2 sentences: the most frightening or most intriguing point, broken off so that the "
-        "biggest question of the story stays unanswered.\n"
-        "Rules:\n"
-        f"- {s_lo}–{s_hi} sentences, most of them 4–14 words, easy to read aloud. Mix short punches with longer ones.\n"
-        "- Do NOT go through the plot event by event («keyin…, so‘ng…, ertasi kuni…»). Hide the key secret, hint that "
-        "it exists, and make the viewer guess. Do not explain motives, solutions, the villain's identity, twists or "
-        "deaths. NEVER reveal or hint at how the movie ends.\n"
-        "- It must still be clear to someone who has never seen the movie: introduce a character with who he is "
-        "(e.g. «yosh shifokor Aziz»), use at most 3 names, no unexplained terms.\n"
-        "- Show tension with concrete details from the movie (an object, a line, an action), not with empty praise or "
-        "general words like «qiziqarli voqealar», «kutilmagan hodisalar», «hammasi o‘zgarib ketadi», «bu kinoni albatta "
-        "ko‘ring».\n"
-        "- Use only facts from the summary and moments above; do not invent events and do not promise what is not in the "
-        "movie. Present tense, active verbs, spoken words. At most 2 questions to the viewer.\n"
-        "- NEVER say the movie's title (in any language) in the narration — viewers must not learn which movie it is; "
-        "character names are fine.\n"
-        "- No greetings, no call to action, no hashtags, no emojis.\n"
-        "- For every sentence give \"boshlanish\" and \"tugash\" (H:MM:SS, movie time): the part of the movie "
-        "whose scenes best illustrate that sentence, 6–30 seconds long, taken from the moments above. If several places fit, take the most dramatic one "
-        "(action, faces in shock, danger), not people calmly talking. "
-        "Sentence 1 may use the most dramatic moment of the film.\n"
-        "- \"nomi\": the movie title as Uzbek viewers know it (for internal use only).\n"
-        "- \"izoh\": an Instagram caption in Uzbek, 2–3 short sentences with a bit of information about the movie "
-        "(who the hero is, what situation or conflict), intriguing, 1–2 fitting emojis allowed. It must NOT contain "
-        "the movie title, the year, actor names or anything that reveals which movie it is; do not reveal the ending; "
-        "no hashtags here.\n"
-        "- \"heshteglar\": exactly 5 popular hashtags that fit this video (genre, mood, theme, in Uzbek and English, "
-        "e.g. #qorqinchli #horror #triller #drama). No hashtags with the movie title, actors or year.\n"
-        "- \"turi\": \"anime\" if this is a Japanese anime (animation), otherwise \"kino\".\n"
+        "You are the head writer of an Uzbek Instagram channel that makes movie teasers. Prepare the story PLAN for a "
+        "teaser voice-over. Do not write the voice-over yet.\n"
+        f"Movie title or file name given by the user: «{name}», length {fmt_ts(duration)}.\n"
+        + (f"Notes about the movie made by listening to its sound (may be vague or partly wrong):\n{summary}\n" if summary else "")
+        + (f"Characters heard:\n{chars}\n" if chars else "")
+        + "Moments with timestamps:\n" + moment_lines(teaser_moments(moments, duration)) + "\n\n"
+        "First work out which movie this is: compare the title (it may be a translated title) with the character names "
+        "and events. If you recognise it with certainty, use what you know about its real plot to understand who is who, "
+        "what the main conflict is and what the vague notes really mean. If you are not certain, rely only on the notes.\n"
+        "Then fill in, in Uzbek (Latin script), concretely, never with general words:\n"
+        "- \"qahramon\": the ONE main hero: name, who he/she is (one short phrase);\n"
+        "- \"oldingi_hayoti\": what his/her life was like before the story starts, one sentence with a concrete detail;\n"
+        "- \"burilish\": the exact event that turns this life upside down;\n"
+        "- \"istagi\": what the hero wants more than anything after that;\n"
+        "- \"tosiq\": who or what stands in the way;\n"
+        "- \"xavf\": what exactly the hero will lose if he/she fails;\n"
+        "- \"sir\": the secret or discovery that makes the story unusual. It must be hinted at, not told;\n"
+        "- \"zarbalar\": exactly 3–4 of the most gripping moments that belong to this ONE storyline, in chronological "
+        "order, each more tense than the previous: \"vaqt\" — timestamp from the list above, \"voqea\" — what happens "
+        "(who does what to whom, with a concrete detail), \"uzilish\" — at which point we stop telling so that the viewer "
+        "wants to know the rest. No party, walk or conversation scenes unless something decisive happens in them;\n"
+        "- \"savol\": the biggest question of the story that the viewer must be left with. Never reveal the ending;\n"
+        "- \"nomi\": the movie title as Uzbek viewers know it (internal use only);\n"
+        "- \"izoh\": an Instagram caption in Uzbek, 2–3 short intriguing sentences about the hero's situation, 1–2 emojis. "
+        "No movie title, year, actor names, no hashtags, do not reveal the ending;\n"
+        "- \"heshteglar\": exactly 5 popular hashtags that fit (genre, mood, theme; Uzbek and English), no title or actors;\n"
+        "- \"turi\": \"anime\" if this is a Japanese anime, otherwise \"kino\";\n"
         + GENRE_RULES
-        + f"{extra}"
+        + ("\nThis is another version: choose a different angle and different moments than the obvious ones." if variant else "")
     )
+
+
+def plan_text(plan):
+    z = "\n".join(f"  {i + 1}) {x.get('voqea', '')} — SHU YERDA UZILADI: {x.get('uzilish', '')}"
+                  for i, x in enumerate(plan.get("zarbalar") or []))
+    return (f"Qahramon: {plan.get('qahramon', '')}\nOldingi hayoti: {plan.get('oldingi_hayoti', '')}\n"
+            f"Burilish: {plan.get('burilish', '')}\nIstagi: {plan.get('istagi', '')}\nTo‘siq: {plan.get('tosiq', '')}\n"
+            f"Xavf: {plan.get('xavf', '')}\nSir (faqat shama qilinadi): {plan.get('sir', '')}\nZarbalar:\n{z}\n"
+            f"Oxirgi savol: {plan.get('savol', '')}")
+
+
+STORY_RULES = (
+    "- It is ONE continuous story about ONE hero. Every sentence must follow from the previous one (cause, consequence, "
+    "contrast, or a sudden discovery). If two neighbouring sentences could be swapped, the text is bad.\n"
+    "- Sentence 1 (at most 12 words) is a hook: the strangest or most dangerous thing in the hero's situation. Never a "
+    "description of a place, never «Bu kinoda», «Bir bor ekan».\n"
+    "- Then 2–3 short sentences: who the hero is (name and who he is), how he lived, what he wants.\n"
+    "- Then the turning point, then the gripping moments one after another. Tell each through a concrete action or detail "
+    "and break it off before the outcome.\n"
+    "- The last 1–2 sentences are the cliffhanger: the viewer must want to open the movie right now. Never reveal the ending.\n"
+    "- Forbidden: general sentences without an event («kelajak haqida o‘ylashadi», «vaqtni chog‘ qilishadi», «muhim xabarni "
+    "yetkazadi», «jiddiy mavzuda gaplashishadi», «hayratda qoladi»). If something is important, SAY what it is.\n"
+    "- Forbidden: listing scenes, introducing people who do not matter for this story, more than 3 names.\n"
+    "- Natural spoken Uzbek as a good storyteller would say it to a friend; present tense; -moqda forms are too bookish. "
+    "Write o‘ and g‘ with the ‘ sign. No greetings, no emojis, no advertising («albatta ko‘ring»).\n"
+    "- Do not mention any movie title.\n")
+
+
+def story_prompt(plan, lo, hi):
+    return (
+        "You are the best Uzbek storyteller for Instagram Reels. Write the voice-over of a movie teaser from the plan below. "
+        "Goal: whoever hears it badly wants to watch the movie.\n\nPLAN:\n" + plan_text(plan) + "\n\nRULES:\n" + STORY_RULES
+        + f"- {lo}–{hi} words in total, sentences of 4–15 words; one array item = one sentence.\n"
+        "- Use only the facts of the plan; do not invent events.\n\n"
+        "GOOD example of the style (another, invented story; do not copy its events or phrases):\n" + GOOD_EXAMPLE
+        + "\n\nBAD example (a list of unconnected scenes; never write like this):\n" + BAD_EXAMPLE)
+
+
+def edit_prompt(plan, sentences, words, lo, hi):
+    size = ""
+    if words < lo:
+        size = (f"The text has only {words} words, it needs {lo}–{hi}: enrich the gripping moments with details from the "
+                "plan, do not add new scenes. ")
+    elif words > hi:
+        size = f"The text has {words} words, the limit is {hi}: cut the weakest sentences. "
+    return (
+        "You are a strict editor of Uzbek movie teasers. Below are the plan and a draft voice-over. Imagine a person who knows "
+        "nothing about the movie and is ready to scroll away. Check every sentence:\n" + STORY_RULES
+        + "- Every fact must agree with the plan. Grammar and word choice must be natural Uzbek.\n\n"
+        "PLAN:\n" + plan_text(plan) + "\n\nDRAFT:\n" + "\n".join(f"{i + 1}. {t}" for i, t in enumerate(sentences))
+        + "\n\nGive \"kamchiliklar\" — the concrete problems found (in Uzbek); \"ball\" — an honest score 1–10 for how badly a "
+        "stranger would want to watch the movie after this text; \"jumlalar\" — the FULL improved text, one sentence per item, "
+        f"with all the problems fixed. {size}The final text must have {lo}–{hi} words.")
+
+
+def visual_prompt(sentences, plan, moments, duration):
+    z = "\n".join(f"{x.get('vaqt', '')} — {x.get('voqea', '')}" for x in plan.get("zarbalar") or [])
+    return (
+        "A voice-over will be illustrated with pieces of the movie. For EVERY numbered sentence choose the part of the movie "
+        "that shows best what is being said (the same characters, the same event); for general sentences choose a dramatic "
+        "scene with the main hero. Different sentences should use different places; consecutive sentences about one event may "
+        "use neighbouring places. Never choose opening titles or anything after "
+        f"{fmt_ts(duration * 0.8)}.\nSentences:\n" + "\n".join(f"{i + 1}. {t}" for i, t in enumerate(sentences))
+        + f"\n\nKey moments of the story:\n{z}\n\nAll moments of the movie:\n"
+        + moment_lines(teaser_moments(moments, duration))
+        + "\n\nAnswer: \"n\" — the sentence number, \"boshlanish\" and \"tugash\" — movie time H:MM:SS, 10–40 seconds long.")
+
+
+def count_words(sentences):
+    return sum(len(t.split()) for t in sentences)
+
+
+def _sentences(d):
+    return [re.sub(r"^\s*\d+[.)]\s*", "", re.sub(r"\s+", " ", str(t))).strip() for t in d.get("jumlalar") or []
+            if re.search(r"\w", str(t))]
 
 
 class Gemini:
@@ -361,14 +440,14 @@ class Gemini:
         return text
 
     async def generate_json(self, session, parts, schema, temperature=0.7, timeout=480, prefer_strong=False,
-                            budget=900, max_wait=None):
+                            budget=900, max_wait=None, light=False):
         """Modellarni navbat bilan sinaydi. Hammasi band bo'lsa (429/503) — darrov xato bermaydi: kutib (Google
         aytgan vaqtcha yoki 30–120 s), yana urinadi; jami max_wait soniyagacha."""
         max_wait = WAIT_MAX if max_wait is None else max_wait
         waited, rnd = 0.0, 0
         while True:
             try:
-                return await self._round(session, parts, schema, temperature, timeout, prefer_strong, budget)
+                return await self._round(session, parts, schema, temperature, timeout, prefer_strong, budget, light)
             except GeminiError as e:
                 if not e.retryable or waited >= max_wait:
                     raise
@@ -385,7 +464,7 @@ class Gemini:
                 await asyncio.sleep(delay)
                 waited += delay
 
-    async def _round(self, session, parts, schema, temperature, timeout, prefer_strong, budget):
+    async def _round(self, session, parts, schema, temperature, timeout, prefer_strong, budget, light=False):
         """Bitta aylana: har modelni bir marta (prefer_strong bo'lsa — kuchlilarni 20 s dan keyin yana bir marta)."""
         errors = []
         order = self._order()
@@ -393,6 +472,8 @@ class Gemini:
             strong = [m for m in order if "lite" not in m]
             lite = [m for m in order if "lite" in m]
             plan = strong + ["…"] + strong + lite
+        elif light:   # mayda ish: kuchli modellarning kunlik bepul limiti hikoya matni uchun saqlanadi
+            plan = [m for m in order if "lite" in m] + [m for m in order if "lite" not in m]
         else:
             plan = order
         t_start = time.time()
@@ -499,7 +580,7 @@ class Gemini:
         prompt = (f"Title: «{title}». File name: «{filename}».\n"
                   "Is this a Japanese anime (series or film)? Answer turi = \"anime\" if it is, otherwise \"kino\" "
                   "(live action or non-Japanese cartoons). If unsure, answer \"kino\".")
-        data = await self.generate_json(session, [{"text": prompt}], KIND_SCHEMA, temperature=0.0, timeout=20,
+        data = await self.generate_json(session, [{"text": prompt}], KIND_SCHEMA, temperature=0.0, timeout=20, light=True,
                                         budget=40, max_wait=0)
         return data.get("turi")
 
@@ -510,17 +591,60 @@ class Gemini:
                   "Determine the genre of this story to choose fitting background music for a short video about it. "
                   "If you know this title, use what you know about it. Answer in Uzbek where text is asked:\n"
                   + GENRE_RULES)
-        data = await self.generate_json(session, [{"text": prompt}], GENRE_SCHEMA, temperature=0.2, timeout=90,
+        data = await self.generate_json(session, [{"text": prompt}], GENRE_SCHEMA, temperature=0.2, timeout=90, light=True,
                                         max_wait=45)
         genres = [g for g in (data.get("janr") or []) if g in GENRES]
         return list(dict.fromkeys(genres))[:3], str(data.get("kayfiyat") or "").strip()[:60]
 
     async def write_script(self, session, name, duration, moments, variant=0, target_sec=120, summary="",
-                           characters=None, too_short=0, too_long=0):
-        parts = [{"text": script_prompt(name, duration, moments, variant, target_sec, summary, characters, too_short,
-                                        too_long)}]
-        return await self.generate_json(session, parts, SCRIPT_SCHEMA, temperature=0.9 if variant else 0.75,
-                                        timeout=300, prefer_strong=True)
+                           characters=None):
+        """Qiziqtiruvchi matn: 1) hikoya rejasi, 2) reja bo'yicha matn, 3) muharrir tekshirib tuzatadi (1–2 marta),
+        4) har gapga kadr tanlanadi. Qaytaradi: {"nomi", "jumlalar": [{matn, boshlanish, tugash}], "izoh", ...}."""
+        lo, hi = script_words(target_sec)
+
+        async def ask(prompt, schema, temp, **k):
+            return await self.generate_json(session, [{"text": prompt}], schema, temperature=temp, timeout=240, **k)
+
+        plan = await ask(plan_prompt(name, duration, moments, variant, summary, characters), PLAN_SCHEMA,
+                         0.9 if variant else 0.5, prefer_strong=True)
+        log.info("reja: %s", re.sub(r"\s+", " ", plan_text(plan))[:1500])
+        text = _sentences(await ask(story_prompt(plan, lo, hi), STORY_SCHEMA, 0.9, prefer_strong=True))
+
+        def miss(x):
+            w = count_words(x)
+            return max(0, lo - w, w - hi)
+
+        for rnd in range(3):
+            try:
+                d = await ask(edit_prompt(plan, text, count_words(text), lo, hi), EDIT_SCHEMA, 0.6, prefer_strong=True,
+                              max_wait=60)
+            except (GeminiError, asyncio.TimeoutError) as e:
+                log.warning("muharrir ishlamadi: %r", e)
+                break
+            better, ball = _sentences(d), int(d.get("ball") or 0)
+            log.info("muharrir %d: ball %d, %d → %d so'z; %s", rnd + 1, ball, count_words(text), count_words(better),
+                     "; ".join(str(x) for x in d.get("kamchiliklar") or [])[:400])
+            if len(better) >= 6 and miss(better) <= max(miss(text), 15):
+                text = better
+            if rnd >= 1 and not miss(text) or (ball >= 9 and not miss(text)):
+                break
+        if len(text) < 2:
+            raise GeminiError(0, "matn chiqmadi", retryable=True)
+        times = {}
+        try:
+            d = await ask(visual_prompt(text, plan, moments, duration), VISUAL_SCHEMA, 0.2, light=True, max_wait=60)
+            times = {int(x["n"]) - 1: x for x in d.get("kadrlar") or [] if str(x.get("n") or "").isdigit()}
+        except (GeminiError, asyncio.TimeoutError) as e:
+            log.warning("kadrlar tanlanmadi, lahzalardan olinadi: %r", e)
+        spare = [z.get("vaqt") for z in plan.get("zarbalar") or []] or ["0:05:00"]
+        out = []
+        for i, t in enumerate(text):
+            x = times.get(i)
+            if not x:   # reja lahzalari bo'yicha tartib bilan
+                a = parse_ts(spare[min(len(spare) - 1, i * len(spare) // len(text))]) or duration * 0.1
+                x = {"boshlanish": fmt_ts(a), "tugash": fmt_ts(a + 30)}
+            out.append({"matn": t, "boshlanish": x["boshlanish"], "tugash": x["tugash"]})
+        return {**{k: plan.get(k) for k in ("nomi", "izoh", "heshteglar", "turi", "janr", "kayfiyat")}, "jumlalar": out}
 
 
 KIND_SCHEMA = {
@@ -615,7 +739,7 @@ async def refine_scene(gem, session, audio_path, name, offset, what, min_len=45,
         )
         parts = [{"file_data": {"mime_type": info.get("mimeType") or "audio/mpeg", "file_uri": info["uri"]}},
                  {"text": prompt}]
-        data = await gem.generate_json(session, parts, REFINE_SCHEMA, temperature=0.1, timeout=180, max_wait=60)
+        data = await gem.generate_json(session, parts, REFINE_SCHEMA, temperature=0.1, timeout=180, max_wait=60, light=True)
     finally:
         await gem.delete(session, info.get("name"))
     try:
@@ -649,7 +773,7 @@ async def align_voice(gem, session, audio_path, sentences):
                   "saying it. Listen carefully; times must increase. Skip a sentence only if it was not read at all.")
         parts = [{"file_data": {"mime_type": info.get("mimeType") or "audio/mpeg", "file_uri": info["uri"]}},
                  {"text": prompt}]
-        data = await gem.generate_json(session, parts, ALIGN_SCHEMA, temperature=0.0, timeout=120, max_wait=60)
+        data = await gem.generate_json(session, parts, ALIGN_SCHEMA, temperature=0.0, timeout=120, max_wait=60, light=True)
     finally:
         await gem.delete(session, info.get("name"))
     res = {}
