@@ -13,6 +13,7 @@ import wave
 import numpy as np
 
 import kodyozuv
+import yozuv
 
 log = logging.getLogger("video")
 
@@ -245,25 +246,28 @@ _PTS = re.compile(r"pts_time:\s*(-?[\d.]+)")
 
 async def scan_keyframes(movie, t0, span):
     """[t0, t0+span] oralig'idagi kalit kadrlar (odatda sahna almashgan joylar) va ularning yorqinligi.
-    Faqat kalit kadrlar o'qiladi, shuning uchun juda arzon. Qaytaradi: [(vaqt, yorqinlik 0–255), ...]"""
+    Faqat kalit kadrlar o'qiladi, shuning uchun juda arzon. Qaytaradi: [(vaqt, yorqinlik 0–255; −1 — reklama/titr), ...]"""
     t0 = max(0.0, t0)
     try:
         out, err = await run([
             "ffmpeg", "-nostdin", "-v", "info", "-threads", "1", "-skip_frame", "nokey",
             "-ss", f"{t0:.3f}", "-t", f"{span:.3f}", "-copyts", "-i", movie,
-            "-map", "0:V:0", "-vf", "scale=32:18,format=gray,showinfo", "-fps_mode", "passthrough",
+            "-map", "0:V:0", "-vf", "scale=160:90,format=rgb24,showinfo", "-fps_mode", "passthrough",
             "-f", "rawvideo", "-",
         ], timeout=120)
     except FFError:
         return []
     times = [float(x) for x in _PTS.findall(err.decode("utf-8", "ignore"))]
-    fsz = 32 * 18
-    res = []
+    fsz = 160 * 90 * 3
+    res, keep = [], []
     for k, t in enumerate(times):
         chunk = out[k * fsz:(k + 1) * fsz]
         if len(chunk) == fsz and t0 - 0.05 <= t <= t0 + span + 0.05:
-            res.append((t, sum(chunk) / fsz))
-    return res
+            f = np.frombuffer(chunk, dtype=np.uint8).reshape(90, 160, 3)
+            res.append((t, float(f.mean())))
+            keep.append(f)
+    bad = yozuv.bad_frames(keep)   # −1: reklama yoki titr — olinmaydi
+    return [(t, -1.0 if i in bad else lum) for i, (t, lum) in enumerate(res)]
 
 
 def _overlaps(t, d, used, gap=0.3):
@@ -279,7 +283,7 @@ async def choose_start(movie, t, d, duration, used, min_luma=14.0):
         cands = await scan_keyframes(movie, a, span)
         ok = []
         for kt, lum in cands:
-            if kt > limit or _overlaps(kt, d, used):
+            if lum < 0 or kt > limit or _overlaps(kt, d, used):
                 continue
             if lum >= min_luma:
                 ok.append((abs(kt - t), kt))
@@ -644,7 +648,7 @@ def text_overlays(workdir, watermark="", cta=None, fade=False, size=None, cta_fr
 
 
 async def render_shot(movie, t, frames, out_video, out_audio, has_audio=True, overlays=(), maxrate=6000, size=None,
-                      grade=True, progress=None, boost=False):
+                      grade=True, progress=None, boost=False, thumbs=None, thumb_fps=2):
     """Bitta sahna: kvadrat qirqish + rang (grade=False bo'lsa — rangsiz, effektsiz) + yengil tiniqlashtirish +
     yozuvlar, yakuniy sifatda. Ovozi alohida WAV ga."""
     d = frames / FPS
@@ -666,6 +670,9 @@ async def render_shot(movie, t, frames, out_video, out_audio, has_audio=True, ov
         "-af", f"aresample=44100,aformat=sample_fmts=s16:channel_layouts=stereo,atrim=0:{d:.4f},apad=whole_dur={d:.4f}",
         "-c:a", "pcm_s16le", "-t", f"{d:.4f}", out_audio,
     ]
+    if thumbs:   # shu o'qishning o'zida kichik kadrlar ham chiqadi — begona yozuv (reklama, titr) tekshiruvi uchun
+        cmd += ["-map", "0:V:0", "-vf", f"fps={thumb_fps},{crop},scale={yozuv.TW}:{yozuv.TH}", "-t", f"{d:.4f}", "-an",
+                "-pix_fmt", "rgb24", "-f", "rawvideo", thumbs]
     timeout = max(900.0, d * 20)  # bepul serverda uzun bo'lak sekin kodlanadi
     if progress is None:
         await run(cmd, timeout=timeout)

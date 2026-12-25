@@ -209,3 +209,5 @@ Bepul tarifda server 15 daqiqa jim tursa uxlaydi. 2026-yil 19-dekabrdan beri Tel
 Qo‘shiq balandligi: `PLAIN_MUSIC_LUFS` (-15.5, oddiy video), `STORY_MUSIC_LUFS` (-19.5, hikoya), `TARGET_LUFS` (-12, tayyor video), `PLAIN_DUCK_DB` (0 — qo‘shiq gap paytida ham pasaymaydi). Qo‘shiqning videoda chaladigan bo‘lagi o‘lchanadi, bassi kuchlisi telefon karnayi uchun qo‘shimcha ko‘tariladi.
 
 Kino fon musiqasi: oddiy videoda DeepFilterNet3 (`DEEP_FILTER`, 0 — o‘chirish) faqat personajlar ovozini qoldiradi; hikoyada qo‘shiq bo‘lsa kino ovozi eshitilmaydi (`STORY_BG` 0). Tasvir: doim 1080x1350 (`AUTO_HD`), `VIDEO_CRF` 17, `VIDEO_CLEAN`.
+
+Begona yozuvlar (`yozuv.py`): kinoga kuydirilgan reklama tasmasi va titrlar kadr tanlashda, qirqilgandan keyin va Gemini yordamida topiladi; hikoyada o‘sha kadr boshqasiga almashtiriladi, oddiy videoda toza bo‘lak yoki keyingi sahna olinadi.

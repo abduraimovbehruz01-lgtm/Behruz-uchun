@@ -35,6 +35,7 @@ import ovoz
 import ovozbot
 import pullik
 import video
+import yozuv
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("bot")
@@ -1026,30 +1027,39 @@ async def render(job):
         await st.set("⏳ Navbat kutilmoqda…", force=True)
         async with HEAVY:
             t0 = time.time()
-            first_cta = True
+            starts = []
+            cta_first = next((i for i, sh in enumerate(shots) if has_cta and sh["sentence"] == last), None)
+
+            async def render_one(i):
+                is_cta = has_cta and shots[i]["sentence"] == last
+                ov = video.text_overlays(job.dir, WATERMARK, cta if is_cta else None, fade=i == cta_first,
+                                         size=job.out_px, **kod)
+                vo, ao = os.path.join(job.dir, f"shot_{i:03d}.mp4"), os.path.join(job.dir, f"shot_{i:03d}.wav")
+                await video.render_shot(job.movie, starts[i], shots[i]["frames"], vo, ao, job.has_audio, ov, maxrate,
+                                        job.out_px, boost=job.boost, thumbs=thumb_path(job, i))
+                return vo, ao
+
             for i, sh in enumerate(shots):
                 d = sh["frames"] / video.FPS
                 t = await video.choose_start(job.movie, sh["t"], d, job.duration, used)
                 used.append((t, t + d))
-                is_cta = has_cta and sh["sentence"] == last
-                ov = video.text_overlays(job.dir, WATERMARK, cta if is_cta else None, fade=is_cta and first_cta,
-                                         size=job.out_px, **kod)
-                first_cta = first_cta and not is_cta
-                vo, ao = os.path.join(job.dir, f"shot_{i:03d}.mp4"), os.path.join(job.dir, f"shot_{i:03d}.wav")
-                await video.render_shot(job.movie, t, sh["frames"], vo, ao, job.has_audio, ov, maxrate, job.out_px,
-                                        boost=job.boost)
+                starts.append(t)
+                vo, ao = await render_one(i)
                 vfiles.append(vo)
                 afiles.append(ao)
                 job.last = time.time()
                 left = (time.time() - t0) / (i + 1) * (len(shots) - i - 1)
                 eta = f" (taxminan {max(1, round(left / 60))} daqiqa qoldi)" if i >= 2 else ""
                 await st.set(f"✂️ Sahnalar qirqilmoqda: {i + 1}/{len(shots)}{eta}")
+        await clean_shots(job, st, shots, starts, used, render_one)
+        async with HEAVY:
             job.concat = os.path.join(job.dir, "video.mp4")
             job.bg = os.path.join(job.dir, "bg.wav")
             await video.concat(vfiles, job.concat)
             await video.concat(afiles, job.bg)
-            for f in vfiles + afiles:
-                os.remove(f)
+            for f in vfiles + afiles + [thumb_path(job, i) for i in range(len(shots))]:
+                if os.path.exists(f):
+                    os.remove(f)
             log.info("sahnalar: %d ta, %.0fs", len(shots), time.time() - t0)
         job.timing = {"vs": vs, "ve": ve, "total": total, "level": level}
         job.square = None
@@ -1216,6 +1226,59 @@ def fallback_scenes(job, excl):
     return res
 
 
+async def clean_shots(job, st, shots, starts, used, render_one):
+    """Qirqilgan sahnalarda begona yozuv (kinoga kuydirilgan reklama, titr) bo'lsa — o'sha sahnalar boshqa joydan
+    qayta olinadi. Avval arzon belgilar, keyin Gemini kadrlarga qarab tasdiqlaydi. Ko'pi bilan 3 aylana."""
+    todo, avoid = list(range(len(shots))), []
+    for rnd in range(4):
+        frames, owner, bad = [], [], {}
+        for i in todo:
+            try:
+                th = yozuv.read_thumbs(thumb_path(job, i))
+            except OSError:
+                continue
+            kinds = list(yozuv.bad_frames(th).values())
+            if kinds:
+                bad[i] = kinds[0]
+            elif len(th):
+                for f in ([th[0]] if len(th) < 3 else [th[0], th[-1]]):
+                    frames.append(f)
+                    owner.append(i)
+        for n, k in (await yozuv.ask(gem, HTTP, frames)).items():
+            bad.setdefault(owner[n], k)
+        if not bad:
+            break
+        log.info("begona yozuv: %s", {i: (k, round(starts[i], 1)) for i, k in bad.items()})
+        if rnd == 3:
+            break
+        await st.set(f"🧹 {len(bad)} ta kadrda reklama yoki titr topildi — boshqa kadr bilan almashtirilyapti…", force=True)
+        for i in bad:
+            avoid.append((starts[i] - 12.0, starts[i] + 14.0))
+        async with HEAVY:
+            for i in bad:
+                d = shots[i]["frames"] / video.FPS
+                busy = [u for j, u in enumerate(used) if j != i] + avoid
+                t0, best = starts[i], None
+                for off in (18, -22, 40, -45, 75, -80, 130, -140, 220):
+                    t = t0 + off
+                    if not min(150.0, job.duration * 0.03) <= t <= job.duration * 0.85:
+                        continue
+                    c = await video.choose_start(job.movie, t, d, job.duration, busy)
+                    if not video._overlaps(c, d, busy):
+                        best = c
+                        break
+                if best is None:
+                    continue
+                starts[i], used[i] = best, (best, best + d)
+                await render_one(i)
+                job.last = time.time()
+        todo = list(bad)
+
+
+def thumb_path(job, i):
+    return os.path.join(job.dir, f"kichik_{i:03d}.raw")
+
+
 async def refine_bounds(job, cand):
     """Gemini taxminiy oralig'ini aniqlaydi: sahna atrofini eshittirib aniq boshi/oxirini so'raydi, keyin
     kesish joylarini kadr almashgan va jim (gap o'rtasi bo'lmagan) nuqtalarga yopishtiradi."""
@@ -1284,40 +1347,78 @@ async def plain_job(job, new=False):
             if not cands:
                 raise RuntimeError("kinodan mos sahna topilmadi")
             idx = 0
-        p["cands"], p["idx"] = cands, idx
-        cand = cands[idx]
-        await st.set(f"🎞 Sahna: {esc(cand.get('nima') or '')}\n✂️ Aniq boshlanishi va oxiri aniqlanmoqda…", force=True)
-        if cand.get("exact"):  # avval aniqlangan (masalan, qayta ishga tushgandan keyin) — o'sha chegaralar
-            start, end = float(cand["exact"][0]), float(cand["exact"][1])
-        else:
-            start, end = await refine_bounds(job, cand)
-            cand["exact"] = [start, end]
-        p.setdefault("used", []).append((start, end))
-        fps = video.FPS
-        total_frames = int((end - start) * fps)
-        total = total_frames / fps
-        maxrate = video.video_maxrate(total, video_mb())
         await ensure_kind(job)   # videodagi va tavsifdagi «Anime kodi» yoki «Kino kodi»
         kod = await code_overlay(job, st)
         ov = video.text_overlays(job.dir, WATERMARK, size=job.out_px, **kod)
         cv, cb = os.path.join(job.dir, "plain.mp4"), os.path.join(job.dir, "plain_bg.wav")
-        await st.set(f"⏳ Navbat kutilmoqda… (sahna {fmt_sec(total)})", force=True)
-        async with HEAVY:
-            t0 = time.time()
-            await st.set(f"✂️ Sahna kesilmoqda ({fmt_sec(total)})…", force=True)
+        th = thumb_path(job, 999)
+        for attempt in range(4):   # sahnada reklama yoki titr chiqsa — toza bo'lagi yoki keyingi sahna olinadi
+            p["cands"], p["idx"] = cands, idx
+            cand = cands[idx]
+            if cand.get("exact"):  # avval aniqlangan (masalan, qayta ishga tushgandan keyin) — o'sha chegaralar
+                start, end = float(cand["exact"][0]), float(cand["exact"][1])
+            else:
+                await st.set(f"🎞 Sahna: {esc(cand.get('nima') or '')}\n✂️ Aniq boshlanishi va oxiri aniqlanmoqda…",
+                             force=True)
+                start, end = await refine_bounds(job, cand)
+            final = attempt == 3
 
-            def progress(sec):
-                job.last = time.time()
-                if sec < 1:
-                    return
-                spent = time.time() - t0
-                left = spent / sec * (total - sec)
-                eta = f", taxminan {max(1, round(left / 60))} daqiqa qoldi" if spent > 20 else ""
-                st.soon(f"✂️ Sahna kesilmoqda: {int(sec * 100 / total)}%{eta}")
+            def without(bad):
+                """Yomon vaqtlarsiz bo'lakni belgilaydi yoki keyingi sahnaga o'tadi. Iloji bo'lmasa — False."""
+                nonlocal idx
+                span = yozuv.clean_span(start, end, bad, PLAIN_MIN)
+                if span:
+                    cand["exact"] = list(span)
+                elif idx + 1 < len(cands):
+                    idx += 1
+                else:   # boshqa sahna yo'q — qisqaroq bo'lsa ham toza bo'lak
+                    span = yozuv.clean_span(start, end, bad, 20)
+                    if not span:
+                        return False
+                    cand["exact"] = list(span)
+                log.info("begona yozuv: sahna %.1f–%.1f, %s → %s", start, end, [round(x, 1) for x in bad][:12],
+                         span or "keyingi sahna")
+                return True
 
-            await video.render_shot(job.movie, start, total_frames, cv, cb, job.has_audio, ov, maxrate, job.out_px,
-                                    grade=False, progress=progress, boost=job.boost)
-            log.info("oddiy video: %.1f–%.1f (%.1fs), %.0fs", start, end, total, time.time() - t0)
+            if not final:   # kesishdan oldin arzon tekshiruv: faqat kalit kadrlar
+                async with HEAVY:
+                    bad = [t for t, lum in await video.scan_keyframes(job.movie, start, end - start) if lum < 0]
+                if bad and without(bad):
+                    continue
+            cand["exact"] = [start, end]
+            fps = video.FPS
+            total_frames = int((end - start) * fps)
+            total = total_frames / fps
+            maxrate = video.video_maxrate(total, video_mb())
+            await st.set(f"⏳ Navbat kutilmoqda… (sahna {fmt_sec(total)})", force=True)
+            async with HEAVY:
+                t0 = time.time()
+                await st.set(f"✂️ Sahna kesilmoqda ({fmt_sec(total)})…", force=True)
+
+                def progress(sec):
+                    job.last = time.time()
+                    if sec < 1:
+                        return
+                    spent = time.time() - t0
+                    left = spent / sec * (total - sec)
+                    eta = f", taxminan {max(1, round(left / 60))} daqiqa qoldi" if spent > 20 else ""
+                    st.soon(f"✂️ Sahna kesilmoqda: {int(sec * 100 / total)}%{eta}")
+
+                await video.render_shot(job.movie, start, total_frames, cv, cb, job.has_audio, ov, maxrate, job.out_px,
+                                        grade=False, progress=progress, boost=job.boost, thumbs=th, thumb_fps=1)
+                log.info("oddiy video: %.1f–%.1f (%.1fs), %.0fs", start, end, total, time.time() - t0)
+            if final:
+                break
+            frames = yozuv.read_thumbs(th)
+            bad = set(yozuv.bad_frames(frames))
+            pick = list(range(0, len(frames), 3))
+            bad |= {pick[n] for n in await yozuv.ask(gem, HTTP, [frames[i] for i in pick])}
+            if not bad or not without([start + i for i in sorted(bad)]):
+                break
+            await st.set("🧹 Sahnada reklama yoki titr bor ekan — tozasi bilan almashtirilyapti…", force=True)
+        if os.path.exists(th):
+            os.remove(th)
+        p.setdefault("used", []).append((start, end))
         await ensure_kind(job)   # tavsifda «Anime kodi» yoki «Kino kodi»
         p.update(concat=cv, bg=cb, total=total, scene=(start, end), nima=cand.get("nima") or "",
                  izoh=hide_title(cand.get("izoh") or "", job), tags=cand.get("heshteglar") or [], square=None)
