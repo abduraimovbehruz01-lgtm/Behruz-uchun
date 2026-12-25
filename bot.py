@@ -645,6 +645,23 @@ async def send_caption(job, text=None, tags=None):
                                         f"<pre>{esc(cap)[:3800]}</pre>")
 
 
+async def fit_visuals(job, script):
+    """Foydalanuvchi o'z matnini yuborsa — har gapga kinodan mos joy tanlanadi (bo'lmasa eski tartib qoladi)."""
+    story = [s for s in script if not s.get("cta")]
+    if not job.moments or not job.duration:
+        return
+    try:
+        t = await asyncio.wait_for(gem.pick_visuals(HTTP, [s["matn"] for s in story], {}, job.moments, job.duration, 0), 70)
+    except Exception as e:
+        log.warning("o'z matniga kadr tanlanmadi: %r", e)
+        return
+    for i, s in enumerate(story):
+        a, b = gemini.parse_ts((t.get(i) or {}).get("boshlanish")), gemini.parse_ts((t.get(i) or {}).get("tugash"))
+        if a is not None and 0 <= a < job.duration - 10:
+            s["start"], s["end"] = round(a, 2), round(min(job.duration, max(a + 6, b or a + 25)), 2)
+    log.info("o'z matni: %d/%d gapga kadr tanlandi", len(t), len(story))
+
+
 def remap_script(job, sentences):
     """Foydalanuvchi matnni o'zgartirsa, yangi gaplarga eski sahna oraliqlarini tartib bo'yicha beradi."""
     story = [s for s in job.script if not s.get("cta")] or job.script
@@ -2586,7 +2603,8 @@ async def on_text(m: Message):
         sentences = split_sentences(text)
         if len(sentences) < 2:
             return await m.answer("Matnni kamida 2 ta gap qilib yuboring.")
-        job.script = remap_script(job, sentences)
+        job.script = script = remap_script(job, sentences)
+        await fit_visuals(job, script)
         end = update_spoken_end(job, keep_custom=True)   # yangi matnda kodli gap bo'lmasa — oxiriga qo'shiladi
         asyncio.create_task(remember_job(job))
         return await m.answer("✅ Matn yangilandi. Endi shu matnni o‘qib, ovozli xabar yuboring 🎙"
@@ -3025,7 +3043,7 @@ async def tts_selftest():
         shutil.rmtree(os.path.join(WORK_DIR, "tts_selftest"), ignore_errors=True)
 
 
-MATN_TEST_VER = 3
+MATN_TEST_VER = 4
 
 
 async def matn_selftest():

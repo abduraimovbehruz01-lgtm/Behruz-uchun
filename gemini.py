@@ -226,6 +226,29 @@ GOOD_EXAMPLE = (
     "Shu payt telefoni jiringlaydi va go‘shakdan o‘sha ayolning ovozi keladi.\n"
     "U atigi bitta gap aytadi, va Sardor singlisi haqida hech narsa bilmaganini tushunadi.")
 
+# Egasi tasdiqlagan namuna (2026-12-25)
+GOOD_EXAMPLE_2 = (
+    "Bu odamni butun shahar kuzatadi, faqat uning o‘zi bilmaydi.\n"
+    "Truman kichkina orol shaharchasida yashaydi, sug‘urta sotadi.\n"
+    "Uyi bor, xotini bor, har kuni bir xil qo‘shnilar bilan salomlashadi.\n"
+    "U shahardan biror marta ham chiqmagan.\n"
+    "Bolaligida otasi ko‘z o‘ngida dengizga g‘arq bo‘lgan, o‘shandan beri u suvdan qo‘rqadi.\n"
+    "Bir kuni ertalab tiniq osmondan oyog‘i ostiga katta chiroq tushadi.\n"
+    "Radio buni samolyotdan tushgan deb tushuntiradi.\n"
+    "Keyin Truman ko‘chada bir daydini ko‘rib, qotib qoladi.\n"
+    "Bu uning o‘lgan otasi.\n"
+    "U og‘iz ochishga ulgurmay, notanish odamlar otani avtobusga tiqib, olib ketishadi.\n"
+    "Ertasi kuni mashinasidagi radio birdan uning qaysi ko‘chaga burilganini aytib bera boshlaydi.\n"
+    "Truman mashinadan tushib, duch kelgan binoga kiradi va lift tugmasini bosadi.\n"
+    "Eshik ochiladi.\n"
+    "Ammo liftning orqa devori yo‘q.\n"
+    "Devor o‘rnida esa bir guruh odam choy ichib o‘tiribdi, va ular Trumanni ko‘rib…")
+
+FACT_SCHEMA = {"type": "OBJECT", "properties": {"xatolar": {"type": "ARRAY", "items": {
+    "type": "OBJECT", "properties": {"n": {"type": "INTEGER"}, "sabab": {"type": "STRING"},
+                                     "tuzatish": {"type": "STRING"}},
+    "required": ["n", "sabab", "tuzatish"]}}}, "required": ["xatolar"]}
+
 BAD_EXAMPLE = ("«Talaba yigit va qiz kelajak rejalari haqida o‘ylashadi. Klubda yoshlar vaqtni chog‘ qilishmoqda. Qiz telefon "
                "orqali muhim xabarni yetkazadi. Do‘stlar uyda yig‘ilishadi.»")
 
@@ -270,7 +293,7 @@ def plan_prompt(name, duration, moments, variant=0, summary="", characters=None,
         "- \"zarbalar\": exactly 3–4 of the most gripping moments that belong to this ONE storyline, in chronological "
         "order, each more tense than the previous: \"vaqt\" — timestamp from the list above, \"voqea\" — what happens "
         "(who does what to whom, with a concrete detail; if there is news, a secret or a plan, say exactly WHAT it is), \"uzilish\" — at which point we stop telling so that the viewer "
-        "wants to know the rest: a concrete picture broken off half-way (good: «Eshik ochiladi, ostonada esa … turibdi»; bad: «endi u nima qilishini bilmaydi»). No party, walk or conversation scenes unless something decisive happens in them;\n"
+        "wants to know the rest: a concrete picture broken off half-way (good: «Eshik ochiladi, ostonada esa … turibdi»; bad: «endi u nima qilishini bilmaydi»), and it must be a real event of the movie, never an invented one. No party, walk or conversation scenes unless something decisive happens in them;\n"
         "- \"savol\": the biggest question of the story that the viewer must be left with. Never reveal the ending;\n"
         "- \"nomi\": the movie title as Uzbek viewers know it (internal use only);\n"
         "- \"izoh\": an Instagram caption in Uzbek, 2–3 short intriguing sentences about the hero's situation, 1–2 emojis. "
@@ -318,7 +341,7 @@ def story_prompt(plan, lo, hi):
         "Goal: whoever hears it badly wants to watch the movie.\n\nPLAN:\n" + plan_text(plan) + "\n\nRULES:\n" + STORY_RULES
         + f"- {lo}–{hi} words in total, sentences of 4–15 words; one array item = one sentence.\n"
         "- Use only the facts of the plan; do not invent events.\n\n"
-        "GOOD example of the style (another, invented story; do not copy its events or phrases):\n" + GOOD_EXAMPLE
+        "Two GOOD examples of the style (other stories; never copy their events, names or phrases). Notice: short sentences, every one a fact or an action, no empty adjectives, broken off at the peak:\n\nA)\n" + GOOD_EXAMPLE_2 + "\n\nB)\n" + GOOD_EXAMPLE
         + "\n\nBAD example (a list of unconnected scenes; never write like this):\n" + BAD_EXAMPLE)
 
 
@@ -339,6 +362,20 @@ def edit_prompt(plan, sentences, words, lo, hi):
         + "\n\nGive \"kamchiliklar\" — the concrete problems found (in Uzbek); \"ball\" — an honest score 1–10 for how badly a "
         "stranger would want to watch the movie after this text; \"jumlalar\" — the FULL improved text, one sentence per item, "
         f"with all the problems fixed. {size}The final text must have {lo}–{hi} words.")
+
+
+def fact_prompt(sentences, plot, moments, duration):
+    return (
+        "You are a fact checker. Below is a teaser text for a movie and everything known about the movie. Find the sentences "
+        "that contain an INVENTED concrete fact: an object, event, person, relationship, profession, amount or action that is "
+        "neither in the sources nor directly follows from them. Emotions, tone and an unfinished ending are fine.\n\nSOURCES:\n"
+        + (f"Plot from an encyclopedia:\n{plot['matn']}\n\n" if plot else "")
+        + "Moments heard in the movie:\n" + moment_lines(teaser_moments(moments, duration))
+        + "\n\nTEXT:\n" + "\n".join(f"{i + 1}. {t}" for i, t in enumerate(sentences))
+        + "\n\nFor every such sentence: \"n\" — its number, \"sabab\" — what is invented (in Uzbek), \"tuzatish\" — a replacement "
+        "sentence in Uzbek in the same lively style that uses only real facts from the sources and fits between its neighbours "
+        "(empty string if the sentence should simply be removed). If the LAST sentence is wrong, replace it with a real event of the "
+        "movie broken off half-way. Never reveal the ending. Everything correct — an empty list.")
 
 
 def visual_prompt(sentences, plan, moments, duration):
@@ -628,6 +665,16 @@ class Gemini:
         genres = [g for g in (data.get("janr") or []) if g in GENRES]
         return list(dict.fromkeys(genres))[:3], str(data.get("kayfiyat") or "").strip()[:60]
 
+    async def pick_visuals(self, session, text, plan, moments, duration, max_wait=60):
+        """Har gapga kinoning mos joyi: {gap raqami (0 dan): {"boshlanish", "tugash"}}. Ishlamasa — bo'sh."""
+        try:
+            d = await self.generate_json(session, [{"text": visual_prompt(text, plan, moments, duration)}], VISUAL_SCHEMA,
+                                         temperature=0.2, timeout=60, light=True, max_wait=max_wait)
+            return {int(x["n"]) - 1: x for x in d.get("kadrlar") or [] if str(x.get("n") or "").isdigit()}
+        except (GeminiError, asyncio.TimeoutError) as e:
+            log.warning("kadrlar tanlanmadi: %r", e)
+            return {}
+
     async def write_script(self, session, name, duration, moments, variant=0, target_sec=120, summary="",
                            characters=None):
         """Qiziqtiruvchi matn: 1) hikoya rejasi, 2) reja bo'yicha matn, 3) muharrir tekshirib tuzatadi (1–2 marta),
@@ -666,12 +713,24 @@ class Gemini:
                 break
         if len(text) < 2:
             raise GeminiError(0, "matn chiqmadi", retryable=True)
-        times = {}
-        try:
-            d = await ask(visual_prompt(text, plan, moments, duration), VISUAL_SCHEMA, 0.2, light=True, max_wait=60)
-            times = {int(x["n"]) - 1: x for x in d.get("kadrlar") or [] if str(x.get("n") or "").isdigit()}
-        except (GeminiError, asyncio.TimeoutError) as e:
-            log.warning("kadrlar tanlanmadi, lahzalardan olinadi: %r", e)
+        for _ in range(2):   # o'ylab topilgan faktlar: tuzatiladi yoki o'chiriladi
+            try:
+                d = await ask(fact_prompt(text, plot, moments, duration), FACT_SCHEMA, 0.2, prefer_strong=True, max_wait=60)
+            except (GeminiError, asyncio.TimeoutError) as e:
+                log.warning("faktlar tekshirilmadi: %r", e)
+                break
+            fix = {int(x["n"]) - 1: x for x in d.get("xatolar") or [] if str(x.get("n") or "").isdigit()}
+            fix = {i: x for i, x in fix.items() if 0 <= i < len(text)}
+            log.info("faktlar: %d ta xato; %s", len(fix), "; ".join(f"{i + 1}) {x.get('sabab')} → {x.get('tuzatish')}"
+                                                                    for i, x in fix.items())[:900])
+            if not fix:
+                break
+            new = [(str(fix[i].get("tuzatish") or "").strip() if i in fix else t) for i, t in enumerate(text)]
+            new = [t for t in new if t]
+            if len(new) < 6:
+                break
+            text = new
+        times = await self.pick_visuals(session, text, plan, moments, duration)
         spare = [z.get("vaqt") for z in plan.get("zarbalar") or []] or ["0:05:00"]
         out = []
         for i, t in enumerate(text):
