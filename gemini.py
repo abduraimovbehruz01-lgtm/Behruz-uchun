@@ -270,7 +270,7 @@ def plan_prompt(name, duration, moments, variant=0, summary="", characters=None,
         "- \"zarbalar\": exactly 3–4 of the most gripping moments that belong to this ONE storyline, in chronological "
         "order, each more tense than the previous: \"vaqt\" — timestamp from the list above, \"voqea\" — what happens "
         "(who does what to whom, with a concrete detail; if there is news, a secret or a plan, say exactly WHAT it is), \"uzilish\" — at which point we stop telling so that the viewer "
-        "wants to know the rest. No party, walk or conversation scenes unless something decisive happens in them;\n"
+        "wants to know the rest: a concrete picture broken off half-way (good: «Eshik ochiladi, ostonada esa … turibdi»; bad: «endi u nima qilishini bilmaydi»). No party, walk or conversation scenes unless something decisive happens in them;\n"
         "- \"savol\": the biggest question of the story that the viewer must be left with. Never reveal the ending;\n"
         "- \"nomi\": the movie title as Uzbek viewers know it (internal use only);\n"
         "- \"izoh\": an Instagram caption in Uzbek, 2–3 short intriguing sentences about the hero's situation, 1–2 emojis. "
@@ -306,7 +306,7 @@ STORY_RULES = (
     "- Forbidden: empty mystery words instead of facts («sirli», «xavfli rejalar», «hayotini ostin-ustun qiladigan xabar», "
     "«qo‘rqinchli sirlar», «shafqatsiz sinovlar»). Give the fact itself, hide only the outcome.\n"
     "- The last sentence is not a general question («yengib o‘ta oladimi?»), but a concrete event broken off half-way.\n"
-    "- If the plot touches adult topics, name them tactfully in one neutral word, without details.\n"
+    "- If the plot touches adult topics, name them tactfully in one neutral word, without details; never mention nudity or anything sexual about school-age characters.\n"
     "- Natural spoken Uzbek as a good storyteller would say it to a friend; present tense; -moqda forms are too bookish. "
     "Write o‘ and g‘ with the ‘ sign. No greetings, no emojis, no advertising («albatta ko‘ring»).\n"
     "- Do not mention any movie title.\n")
@@ -329,6 +329,8 @@ def edit_prompt(plan, sentences, words, lo, hi):
                 "plan, do not add new scenes. ")
     elif words > hi:
         size = f"The text has {words} words, the limit is {hi}: cut the weakest sentences. "
+    found = lint(sentences)
+    size += ("These problems were found for sure, fix every one of them: " + "; ".join(found) + ". ") if found else ""
     return (
         "You are a strict editor of Uzbek movie teasers. Below are the plan and a draft voice-over. Imagine a person who knows "
         "nothing about the movie and is ready to scroll away. Check every sentence:\n" + STORY_RULES
@@ -350,6 +352,25 @@ def visual_prompt(sentences, plan, moments, duration):
         + f"\n\nKey moments of the story:\n{z}\n\nAll moments of the movie:\n"
         + moment_lines(teaser_moments(moments, duration))
         + "\n\nAnswer: \"n\" — the sentence number, \"boshlanish\" and \"tugash\" — movie time H:MM:SS, 10–40 seconds long.")
+
+
+# Bo'sh («suv») iboralar: matnda uchrasa, muharrirga aynan ko'rsatiladi
+FILLER = re.compile(r"ostin.?ustun|tubdan o.zgar|butunlay o.zgar|o.zgarib ket|chilparchin|shafqatsiz|sirli|qo.rqinchli sir|"
+                    r"xavf ostida qol|xavf ostiga qo|og.ir vaziyat|qiyin vaziyat|boshqa o.zan|o.ringa kir|g.aroyib munosabat|"
+                    r"muhim xabar|jiddiy mavzu|kelajak haqida|orzulari haqida o.yla|qanday qilib|sinovlarni|abadiy|"
+                    r"kutilmagan voqea|hammasi o.zgar|moqda(?:lar)?\b", re.I)
+
+
+def lint(sentences):
+    """Bo'sh gaplar va bo'sh tugash: muharrirga aniq ko'rsatma ro'yxati."""
+    res = [f"{i + 1}-gap bo'sh ibora bilan yozilgan («{m.group(0)}»): o'rniga aniq harakat yoki fakt yoz, bo'lmasa gapni o'chir"
+           for i, t in enumerate(sentences) for m in [FILLER.search(t)] if m]
+    if sentences:
+        e = sentences[-1]
+        if e.rstrip().endswith("?") or re.search(r"o.ylay|o.yla[bn]|bilmay|qutul|erish|omon", e, re.I):
+            res.append("oxirgi gap umumiy savol yoki o'y bilan tugagan: aniq bir voqeaning o'rtasida uzilsin "
+                       "(kim nima qildi, nima ko'rdi yoki nima eshitdi) va natijasi aytilmasin")
+    return res
 
 
 def count_words(sentences):
@@ -622,11 +643,13 @@ class Gemini:
         log.info("reja: %s", re.sub(r"\s+", " ", plan_text(plan))[:1500])
         text = _sentences(await ask(story_prompt(plan, lo, hi), STORY_SCHEMA, 0.9, prefer_strong=True))
 
+        model = self.last_good or ""
+
         def miss(x):
             w = count_words(x)
             return max(0, lo - w, w - hi)
 
-        for rnd in range(3):
+        for rnd in range(4):
             try:
                 d = await ask(edit_prompt(plan, text, count_words(text), lo, hi), EDIT_SCHEMA, 0.6, prefer_strong=True,
                               max_wait=60)
@@ -636,9 +659,10 @@ class Gemini:
             better, ball = _sentences(d), int(d.get("ball") or 0)
             log.info("muharrir %d: ball %d, %d → %d so'z; %s", rnd + 1, ball, count_words(text), count_words(better),
                      "; ".join(str(x) for x in d.get("kamchiliklar") or [])[:400])
-            if len(better) >= 6 and miss(better) <= max(miss(text), 15):
+            cost = lambda x: miss(x) / 12 + len(lint(x))   # noqa: E731 — uzunlik xatosi + bo'sh gaplar soni
+            if len(better) >= 6 and (cost(better) <= cost(text) or rnd == 0 and miss(better) <= 15):
                 text = better
-            if rnd >= 1 and not miss(text) or (ball >= 9 and not miss(text)):
+            if not miss(text) and not lint(text) and (rnd >= 1 or ball >= 9):
                 break
         if len(text) < 2:
             raise GeminiError(0, "matn chiqmadi", retryable=True)
@@ -656,7 +680,7 @@ class Gemini:
                 a = parse_ts(spare[min(len(spare) - 1, i * len(spare) // len(text))]) or duration * 0.1
                 x = {"boshlanish": fmt_ts(a), "tugash": fmt_ts(a + 30)}
             out.append({"matn": t, "boshlanish": x["boshlanish"], "tugash": x["tugash"]})
-        return {**{k: plan.get(k) for k in ("nomi", "izoh", "heshteglar", "turi", "janr", "kayfiyat")}, "jumlalar": out}
+        return {**{k: plan.get(k) for k in ("nomi", "izoh", "heshteglar", "turi", "janr", "kayfiyat")}, "jumlalar": out, "model": model}
 
 
 KIND_SCHEMA = {

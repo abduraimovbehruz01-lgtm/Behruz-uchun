@@ -189,6 +189,7 @@ class Job:
     duration: float = 0.0
     has_audio: bool = True
     out_px: int = 1080
+    weak_model: bool = False   # matnni yengil Gemini yozgan (kuchlisining kunlik limiti tugagan)
     boost: bool = False                                # past sifatli kino: kattalashtirishdan oldin tozalanadi
     chunks: list | None = None
     moments: list | None = None
@@ -441,7 +442,8 @@ async def write_checked(job):
                                  job.summary, job.characters)
     items = res.get("jumlalar") or []
     log.info("matn: %d so'z, %d gap, model %s", gemini.count_words([x.get("matn") or "" for x in items]), len(items),
-             gem.last_good)
+             res.get("model"))
+    job.weak_model = "lite" in (res.get("model") or "")
     return res
 
 
@@ -926,6 +928,9 @@ async def send_script(job):
         word = "Anime" if job.kind == "anime" else "Kino"
         text += (f"\n\n🔢 <i>{word} kodini yozsangiz, matn oxiriga «{esc(end_text_for(job.kind, '…'))}» gapi "
                  "qo‘shiladi.</i>")
+    if job.weak_model and owner_only(job.uid):
+        text += ("\n\n⚠️ <i>Kuchli Gemini’ning bugungi bepul limiti tugagan, matnni yengil model yozdi. Yoqmasa — "
+                 "«🔄 Boshqa matn» ni bosing (limit har kuni soat 13:00 da yangilanadi).</i>")
     text += "\n\n🎵 <i>Ovozsiz video kerak bo‘lsa — «Oddiy video»: kinoning eng qiziq sahnasi + qo‘shiq.</i>"
     rows = [[("🎵 Oddiy video (ovozsiz)", "plain")], [("🔄 Boshqa matn", "regen")]]
     if CODE_VIDEO and job.code:
@@ -3020,7 +3025,7 @@ async def tts_selftest():
         shutil.rmtree(os.path.join(WORK_DIR, "tts_selftest"), ignore_errors=True)
 
 
-MATN_TEST_VER = 2
+MATN_TEST_VER = 3
 
 
 async def matn_selftest():
