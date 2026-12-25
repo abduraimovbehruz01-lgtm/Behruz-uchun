@@ -99,20 +99,45 @@ MAX_BYTES = int(float(os.environ.get("MAX_FILE_GB", "2")) * 1024 ** 3)
 DL_WORKERS = int(os.environ.get("DOWNLOAD_WORKERS", "6"))
 BOT_API_LIMIT = 20 * 1024 * 1024
 TAIL = 0.8  # oxirgi gapdan keyin video yana shuncha soniya davom etadi
-DEFAULT_LEN = int(os.environ.get("VIDEO_LEN", "150"))  # hikoya uzunligi (soniya), /uzunlik bilan o'zgaradi
-LEN_CHOICES = (60, 90, 120, 150, 180)
+DEFAULT_LEN = int(os.environ.get("VIDEO_LEN", "180"))  # hikoya uzunligi (soniya), /uzunlik bilan o'zgaradi
+LEN_CHOICES = (60, 90, 120, 150, 180, 240)
 VIDEO_EXT = re.compile(r"\.(mkv|mp4|avi|mov|m4v|webm|ts|wmv|flv|mpg|mpeg|3gp)$", re.I)
 
 bot = Bot(BOT_TOKEN or "0:none", default=DefaultBotProperties(parse_mode=ParseMode.HTML))
 dp = Dispatcher()
 gem = gemini.Gemini(GEMINI_API_KEY, GEMINI_MODEL)
-HEAVY = asyncio.Semaphore(1)  # og'ir ffmpeg ishlari navbat bilan (bepul serverda 0.1 CPU)
+
+
+class HeavyLock(asyncio.Semaphore):
+    async def __aenter__(self):
+        await super().__aenter__()
+        video.trim_memory()
+        room = video.mem_room()
+        if room is not None:
+            log.info("og'ir ish boshlandi: bo'sh xotira %d MB", room // 1048576)
+
+
+HEAVY = HeavyLock(1)  # og'ir ffmpeg ishlari navbat bilan (bepul serverda 0.1 CPU)
 HTTP: aiohttp.ClientSession | None = None
 BIG = None
 if API_ID and API_HASH and BOT_TOKEN:
     import tgdl
     BIG = tgdl.BigFiles(BOT_TOKEN, API_ID, API_HASH, DL_WORKERS)
 music.set_big(BIG)   # qadalgan qo'shiqlar ro'yxati adashsa — chat tarixidan tiklash uchun
+
+
+class RetryConnect(BaseRequestMiddleware):
+    """Telegram'ga ulanib bo'lmasa (aloqa bir lahza uzilsa) — 3 marta qayta urinadi. Faqat ulanishning o'zi
+    bo'lmaganda: so'rov hali ketmagan, shuning uchun xabar ikki marta yuborilib qolmaydi."""
+    async def __call__(self, make_request, bot_, method):
+        for wait in (1, 3, 6, None):
+            try:
+                return await make_request(bot_, method)
+            except TelegramNetworkError as e:
+                if wait is None or "Cannot connect to host" not in str(e):
+                    raise
+                log.info("Telegram'ga ulanib bo'lmadi, %d s dan keyin qayta: %s", wait, type(method).__name__)
+                await asyncio.sleep(wait)
 
 
 class SafeCallbackAnswer(BaseRequestMiddleware):
@@ -130,6 +155,7 @@ class SafeCallbackAnswer(BaseRequestMiddleware):
 
 
 bot.session.middleware(SafeCallbackAnswer())
+bot.session.middleware(RetryConnect())
 
 
 @dp.message.outer_middleware()
@@ -408,12 +434,14 @@ def end_note(job, end):
 
 
 async def write_checked(job):
-    """Matn yozdiradi; juda qisqa chiqsa (kerakligining 85% idan kam) — bir marta uzunroq qilib qayta yozdiradi."""
+    """Matn yozdiradi; juda qisqa chiqsa (kerakligining 85% idan kam) — ko'pi bilan 2 marta uzunroq qilib qayta yozdiradi."""
     res = await gem.write_script(HTTP, job.name, job.duration, job.moments, job.variant, job.target_sec,
                                  job.summary, job.characters)
     words = sum(len((x.get("matn") or "").split()) for x in res.get("jumlalar") or [])
     need = job.target_sec * gemini.WORDS_PER_SEC
-    if words < 0.85 * need:
+    for _ in range(2):
+        if words >= 0.85 * need:
+            break
         log.info("matn qisqa: %d so'z (kerak ~%d) — qayta yozdiriladi", words, need)
         try:
             res2 = await gem.write_script(HTTP, job.name, job.duration, job.moments, job.variant, job.target_sec,
@@ -980,7 +1008,7 @@ async def render(job):
         seg_durs[-1] += TAIL
         total = float(sum(seg_durs))
         windows = [(s["start"], s["end"]) for s in script]
-        shots = video.plan_shots(seg_durs, windows, job.duration, base_len=2.0 if total < 75 else 2.4)
+        shots = video.plan_shots(seg_durs, windows, job.duration, base_len=2.0 if total < 75 else 2.4 if total < 130 else 2.8)
         maxrate = video.video_maxrate(total, video_mb())
         has_cta = False  # oxirida «@bot / KOD» yozuvi yo'q (kod yoqilgan bo'lsa — butun video davomida pastda)
         cta = None
@@ -1384,8 +1412,8 @@ async def finish_plain(job, layout, st=None, caption=True):
 async def get_len(chat_id):
     try:
         lib = await music.load(bot, chat_id, WORK_DIR)
-        if chat_id == MAIN_OWNER and not lib.get("uz_v") and not lib.get("_tmp"):
-            lib["uzunlik"], lib["uz_v"] = DEFAULT_LEN, 1   # 2026-12-24: egasi uzunroq matn so'radi (1 → 2,5 daqiqa)
+        if chat_id == MAIN_OWNER and int(lib.get("uz_v") or 0) < 2 and not lib.get("_tmp"):
+            lib["uzunlik"], lib["uz_v"] = DEFAULT_LEN, 2   # 2026-12-25: egasi yana uzunroq matn so'radi (2,5 → 3 daqiqa)
             music.save_soon(bot, chat_id)
         v = int(lib.get("uzunlik") or DEFAULT_LEN)
         return v if v in LEN_CHOICES else DEFAULT_LEN
@@ -2922,7 +2950,7 @@ async def on_startup():
             BotCommand(command="kod", description="Kino kodini o‘zgartirish"),
             BotCommand(command="musiqa", description="Qo‘shiqlar ro‘yxati"),
             BotCommand(command="janr", description="Qo‘shiq janrini to‘g‘rilash"),
-            BotCommand(command="uzunlik", description="Video uzunligi (1–3 daqiqa)"),
+            BotCommand(command="uzunlik", description="Video uzunligi (1–4 daqiqa)"),
             BotCommand(command="ovoz", description="ElevenLabs diktorini tanlash"),
         ] if (ASK_CODE or c.command != "kod") and (ELEVEN_KEY or c.command != "ovoz")])
     except Exception as e:

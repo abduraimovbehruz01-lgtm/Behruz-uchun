@@ -169,7 +169,7 @@ PDF sahifalari rasmga aylantiriladi (300 sahifagacha). Juda uzun sahifalar (webt
 | `OWNER_IDS` | Botdan faqat shu Telegram ID lar foydalanadi (vergul bilan) | tavsiya |
 | `WATERMARK` | Kod ustidagi qo‘shimcha yozuv, masalan `BehruzFilm` (standart: yo‘q; `-` — o‘chirilgan) | yo‘q |
 | `VIDEO_SIZE` | Eng katta o‘lcham (standart 1080) | yo‘q |
-| `VIDEO_LEN` | Standart uzunlik, soniya (150) | yo‘q |
+| `VIDEO_LEN` | Standart uzunlik, soniya (180) | yo‘q |
 | `CODE_LABEL_KINO`, `CODE_LABEL_ANIME` | Kod qatori (standart «Kino kodi: {kod}», «Anime kodi: {kod}») | yo‘q |
 | `CAPTION_CODE` | `0` bo‘lsa, bot kod so‘ramaydi va tavsifga kod qo‘shmaydi (standart yoqilgan) | yo‘q |
 | `CODE_ON_VIDEO` | `0` bo‘lsa, kod videoga yozilmaydi — faqat tavsifda (standart: yoziladi, uslubi har kinoda boshqa) | yo‘q |

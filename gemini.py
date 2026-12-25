@@ -107,8 +107,9 @@ SCENE_SCHEMA = {
                     "vaqt": {"type": "STRING"},
                     "voqea": {"type": "STRING"},
                     "kuchli": {"type": "BOOLEAN"},
+                    "ball": {"type": "INTEGER"},
                 },
-                "required": ["vaqt", "voqea"],
+                "required": ["vaqt", "voqea", "ball"],
             },
         }
     },
@@ -158,7 +159,15 @@ GENRE_RULES = (
 )
 
 
+def moment_lines(moments):
+    """Lahzalar ro'yxati: vaqti, voqea va qiziqlik bahosi (eskilarida baho yo'q — faqat [KUCHLI])."""
+    return "\n".join(
+        f"{fmt_ts(m['t'])} — {m['voqea']}" + (f" [{m['ball']}/10]" if m.get("ball") else "")
+        + (" [KUCHLI]" if m.get("kuchli") else "") for m in moments)
+
+
 def scene_prompt(name, k, n, start, length):
+    n_lo = int(max(3, min(45, length / (45 if length > 600 else 25))))    # juda kam voqea topilsa, matn ham qisqa chiqadi
     part = f"part {k + 1} of {n} of the" if n > 1 else "the full"
     return (
         f"This audio is {part} soundtrack of the movie «{name}». "
@@ -167,9 +176,12 @@ def scene_prompt(name, k, n, start, length):
         "- \"qisqacha\": 3–5 sentences: what happens in this part — where, who, what the conflict is and how it develops;\n"
         "- \"qahramonlar\": the main characters who appear: \"ism\" (name as said in the movie) and \"kim\" "
         "(who they are, 3–8 words: role, job, relation to others, e.g. «bosh qahramon, yosh qiz», «Rubining asrab olgan onasi»);\n"
-        "- \"lahzalar\": the key plot moments in chronological order, roughly one every 1–2 minutes (more where the "
-        "action is dense). For each: \"vaqt\" — timestamp FROM THE START OF THIS AUDIO FILE (H:MM:SS); \"voqea\" — "
-        "1–2 clear sentences: who does what, why, and what changes; \"kuchli\" — true if especially dramatic, scary, "
+        "- \"lahzalar\": the plot moments in chronological order, spread over the WHOLE audio from start to end: "
+        f"AT LEAST {n_lo} different moments, more where the action is dense. For each: \"vaqt\" — timestamp FROM THE START OF THIS AUDIO FILE (H:MM:SS); \"voqea\" — "
+        "2–3 clear sentences: who does what, why, what changes, plus one concrete detail (what is said, an object, a "
+        "feeling); \"ball\" — how gripping this moment is for a viewer who has never seen the movie, 1–10 (9–10 only "
+        "for shocks, reveals, fights, chases, deadly danger, betrayal, very funny or heart-breaking scenes; 1–4 for "
+        "calm talk and transitions; be strict and use the whole scale); \"kuchli\" — true if especially dramatic, scary, "
         "emotional or action-packed.\n"
         "Skip the opening logos and the end credits. Do not invent anything that is not in the audio; if speech is "
         "unclear, describe by sounds and tone."
@@ -180,9 +192,7 @@ WORDS_PER_SEC = 2.15   # diktor tezligi (o'lchangan: 113 so'z — 54 s, 220 so'z
 
 
 def script_prompt(name, duration, moments, variant=0, target_sec=120, summary="", characters=None, too_short=0):
-    lines = "\n".join(
-        f"{fmt_ts(m['t'])} — {m['voqea']}" + (" [KUCHLI]" if m.get("kuchli") else "") for m in moments
-    )
+    lines = moment_lines(moments)
     chars = "\n".join(f"- {c['ism']}: {c['kim']}" for c in (characters or [])[:25])
     words = int(round(target_sec * WORDS_PER_SEC))
     w_lo, w_hi = int(words * 0.9), int(words * 1.1)
@@ -217,6 +227,9 @@ def script_prompt(name, duration, moments, variant=0, target_sec=120, summary=""
         "voqealar», «kutilmagan hodisalar», «hammasi o‘zgarib ketadi».\n"
         "- Vary the rhythm: mix short punches of 3–6 words with longer sentences. Active verbs, spoken words, no "
         "bookish phrases. At most 2 questions to the viewer in the whole text.\n"
+        "- Build the story on the MOST GRIPPING moments: the ones marked [KUCHLI] or with the highest score (n/10) must "
+        "get most of the words and be told in detail, step by step. Squeeze calm moments into one short linking "
+        "sentence or skip them. Never spend two sentences in a row on something dull.\n"
         "- Use only facts from the summary and moments above; do not invent events. If there is little material, "
         "tell the given events in more detail: causes, reactions, consequences.\n"
         "- The viewer has NEVER seen this movie and must fully understand the story: right after the hook make clear "
@@ -231,7 +244,8 @@ def script_prompt(name, duration, moments, variant=0, target_sec=120, summary=""
         "character names are fine.\n"
         "- No greetings, no call to action, no hashtags, no emojis.\n"
         "- For every sentence give \"boshlanish\" and \"tugash\" (H:MM:SS, movie time): the part of the movie "
-        "whose scenes best illustrate that sentence, 6–30 seconds long, taken from the moments above. "
+        "whose scenes best illustrate that sentence, 6–30 seconds long, taken from the moments above. If several places fit, take the most dramatic one "
+        "(action, faces in shock, danger), not people calmly talking. "
         "Sentence 1 may use the most dramatic moment of the film.\n"
         "- \"nomi\": the movie title as Uzbek viewers know it (for internal use only).\n"
         "- \"izoh\": an Instagram caption in Uzbek, 2–3 short sentences with a bit of information about the movie "
@@ -428,14 +442,18 @@ class Gemini:
             t = parse_ts(m.get("vaqt"))
             text = (m.get("voqea") or "").strip()
             if t is not None and text:
-                raw.append((max(0.0, t), text, bool(m.get("kuchli"))))
+                try:
+                    ball = max(0, min(10, int(m.get("ball") or 0)))
+                except (TypeError, ValueError):
+                    ball = 0
+                raw.append((max(0.0, t), text, ball >= 8 if ball else bool(m.get("kuchli")), ball))
         # Ba'zan model 2-bo'lakda ham kino boshidan hisoblangan vaqtni yozadi — buni aniqlab to'g'rilaymiz
-        absolute = start > 0 and raw and sum(1 for t, _, _ in raw if t > length + 30) > len(raw) / 2
+        absolute = start > 0 and raw and sum(1 for t, *_ in raw if t > length + 30) > len(raw) / 2
         res = []
-        for t, text, strong in raw:
+        for t, text, strong, ball in raw:
             mt = t if absolute else start + t
             if start - 30 <= mt <= start + length + 30:
-                res.append({"t": mt, "voqea": text, "kuchli": strong})
+                res.append({"t": mt, "voqea": text, "kuchli": strong, "ball": ball})
         chars = [{"ism": str(c.get("ism", "")).strip(), "kim": str(c.get("kim", "")).strip()}
                  for c in (data.get("qahramonlar") or []) if str(c.get("ism", "")).strip()]
         return {"moments": res, "summary": str(data.get("qisqacha") or "").strip(), "characters": chars}
@@ -523,9 +541,7 @@ SCENES_SCHEMA = {
 
 def scenes_prompt(name, duration, moments, summary="", characters=None, min_len=45, max_len=120, skip_start=120.0,
                   limit_end=None, exclude=()):
-    lines = "\n".join(
-        f"{fmt_ts(m['t'])} — {m['voqea']}" + (" [KUCHLI]" if m.get("kuchli") else "") for m in moments
-    )
+    lines = moment_lines(moments)
     chars = "\n".join(f"- {c['ism']}: {c['kim']}" for c in (characters or [])[:25])
     limit_end = limit_end or duration * 0.85
     used = "".join(f"\n- {fmt_ts(a)} – {fmt_ts(b)}" for a, b in exclude)
@@ -543,7 +559,8 @@ def scenes_prompt(name, duration, moments, summary="", characters=None, min_len=
         f"- Each scene is continuous and {min_len}–{max_len} seconds long; choose the natural length of the scene.\n"
         "- It must grip a viewer who has never seen the movie and be understandable on its own: a clear situation "
         "with tension — a chase, a fight, a scary moment, a sharp confrontation, an emotional or funny dialogue, a "
-        "shocking discovery. Prefer moments marked [KUCHLI].\n"
+        "shocking discovery. Choose around the moments with the highest score (n/10) and marked [KUCHLI]; "
+        "the peak of the scene must be inside the clip.\n"
         "- Start right before the action or conversation begins, never in the middle of a sentence; end at a natural "
         "point, ideally a cliffhanger that makes people want to watch the movie.\n"
         f"- Only from {fmt_ts(skip_start)} to {fmt_ts(limit_end)}: no logos or credits, and never reveal the ending "

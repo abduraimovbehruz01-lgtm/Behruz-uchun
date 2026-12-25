@@ -1157,6 +1157,17 @@ def dims_4k(w, h, long_side=3840, short_side=2160):
     return int(round(w * f / 2)) * 2, int(round(h * f / 2)) * 2, f
 
 
+def trim_memory():
+    """Botning bo'shagan, lekin hali ushlab turgan xotirasini tizimga qaytaradi (og'ir ffmpeg ishidan oldin)."""
+    try:
+        import ctypes
+        import gc
+        gc.collect()
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except Exception:
+        pass
+
+
 def mem_room():
     """Konteynerda yana qancha xotira bor (bayt): chegara − qaytarib olinmaydigan (anon) xotira. Bilinmasa — None.
     Fayl keshi hisobga olinmaydi: tizim uni kerak bo'lganda o'zi bo'shatadi."""
