@@ -6,6 +6,7 @@ import logging
 import math
 import os
 import re
+import shutil
 import sys
 import wave
 
@@ -51,12 +52,17 @@ FINAL_PRESET = os.environ.get("FINAL_PRESET", "veryfast")
 # rc-lookahead 10 → 5: sifat o'sha-o'sha, xotira 20–33 MB kam (512 MB li serverda muhim). O'chirish: X264_PARAMS=0
 X264_FAST = os.environ.get("X264_PARAMS", "me=dia:subme=1:rc-lookahead=5").strip()
 X264_FAST = "" if X264_FAST.lower() in ("0", "off", "none", "yo'q") else X264_FAST
-CRF = os.environ.get("VIDEO_CRF", "19")
+CRF = os.environ.get("VIDEO_CRF", "17")
 MAX_MB = float(os.environ.get("MAX_VIDEO_MB", "45"))  # oddiy Telegram bot 50 MB gacha video yubora oladi
 # Katta fayllar (MTProto, 2 GB gacha) ulangan bo'lsa, kino videolari shu hajmgacha — bitreyt ~3 marta yuqori,
 # qorong'i va tez sahnalarda kvadratchalar (piksellanish) yo'qoladi
 BIG_MB = float(os.environ.get("BIG_VIDEO_MB", "120"))
-MAX_KBPS = int(os.environ.get("MAX_VIDEO_KBPS", "9000"))
+MAX_KBPS = int(os.environ.get("MAX_VIDEO_KBPS", "14000"))
+# 2026-12-25 (egasi: «sifatliroq va tiniqroq»): video har doim to'liq 1080x1350; past sifatli kino avval siqish
+# kvadratchalaridan yengil tozalanadi va kattalashtirishdan OLDIN ham tiniqlashtiriladi. Ranglar o'zgarmaydi.
+AUTO_HD = os.environ.get("AUTO_HD", "1") != "0"
+CLEAN = os.environ.get("VIDEO_CLEAN", "hqdn3d=1.2:0.9:3:3")
+CLEAN = "" if CLEAN.strip().lower() in ("", "0", "off") else CLEAN
 # Yengil tiniqlashtirish (kino kadrlari aniqroq ko'rinadi). O'chirish: VIDEO_SHARPEN=0
 # 3x3 yadro (faqat yorqinlik kanali) — avvalgi «unsharp=5:5:0.6» bilan deyarli bir xil natija (SSIM 0.999),
 # lekin 3–4 barobar arzon: oddiy videoda kodlash ~25–30% tezlashdi
@@ -172,8 +178,13 @@ async def probe(path):
 
 
 def out_size(side):
-    """Kino sifatiga mos chiqish o'lchami: 1080p kinodan 1080x1080, 720p kinodan 720x720 (sun'iy kattalashtirmaslik)."""
-    return SIZE if side >= SIZE * 0.92 or side == 0 else (720 if SIZE > 720 else SIZE)
+    """Chiqish o'lchami har doim to'liq (1080 → 1080x1350). AUTO_HD=0 — eski holat: 720p kinodan 720 px."""
+    return SIZE if AUTO_HD or side >= SIZE * 0.92 or side == 0 else (720 if SIZE > 720 else SIZE)
+
+
+def needs_boost(side):
+    """Manba past sifatlimi (720p va past) — kattalashtirishdan oldin tozalanadi va tiniqlashtiriladi."""
+    return bool(AUTO_HD and 0 < side < SIZE * 0.92)
 
 
 async def audio_stream_info(movie):
@@ -633,12 +644,14 @@ def text_overlays(workdir, watermark="", cta=None, fade=False, size=None, cta_fr
 
 
 async def render_shot(movie, t, frames, out_video, out_audio, has_audio=True, overlays=(), maxrate=6000, size=None,
-                      grade=True, progress=None):
+                      grade=True, progress=None, boost=False):
     """Bitta sahna: kvadrat qirqish + rang (grade=False bo'lsa — rangsiz, effektsiz) + yengil tiniqlashtirish +
     yozuvlar, yakuniy sifatda. Ovozi alohida WAV ga."""
     d = frames / FPS
     # fps eng boshida: 25/30 kadrli kinolarda tashlab yuboriladigan kadrlar rang/tiniqlik filtrlaridan o'tmaydi
-    vf = ",".join([f"fps={FPS}", _crop(size or SIZE), *([GRADE] if grade else []), *([SHARPEN] if SHARPEN else []),
+    crop, scale = _crop(size or SIZE).split(",scale=")
+    pre = [x for x in (CLEAN, SHARPEN) if x] if boost else []
+    vf = ",".join([f"fps={FPS}", crop, *pre, "scale=" + scale, *([GRADE] if grade else []), *([SHARPEN] if SHARPEN else []),
                    "format=yuv420p", *overlays])
     cmd = ["ffmpeg", "-nostdin", "-v", "error", "-y", "-filter_threads", THREADS,
            "-threads", THREADS, "-ss", f"{t:.3f}", "-i", movie]
@@ -702,6 +715,7 @@ async def music_gain(music, total, target, fallback):
     return fallback
 
 
+TARGET_LUFS = float(os.environ.get("TARGET_LUFS", "-12"))   # tayyor videoning umumiy balandligi
 LIMITER = "alimiter=limit=0.84:attack=5:release=60:level=false"
 
 
@@ -731,19 +745,19 @@ async def _mix_encode(video_path, inputs, fc, total, out, target, lo, hi):
             pass
 
 
-async def final_mux(video_path, bg_wav, voice_path, v_start, v_end, total, out, voice_db=-20.0, target=-14.0,
+async def final_mux(video_path, bg_wav, voice_path, v_start, v_end, total, out, voice_db=-20.0, target=TARGET_LUFS,
                     music=None, size=None):
     """Tayyor sahnalar (nusxalanadi, qayta kodlanmaydi) + sizning ovozingiz + kino ovozi + (bo'lsa) musiqa.
     Kino ovozi siz gapirganda pasayadi, musiqa doim bir xil. Umumiy balandlik Instagram me'yoriga (≈ -14 LUFS) keltiriladi.
     music: {"path": fayl, "start": soniya, "gain_db": dB}"""
     gain = max(-12.0, min(24.0, -15.0 - float(voice_db)))
     total = float(total)
-    bg_vol = 0.15 if music else 0.30
+    bg_vol = STORY_BG if music else 0.30   # qo'shiq bor joyda kinoning o'z ovozi (fon musiqasi) eshitilmaydi
     # kirishlar: [0] kino ovozi (bg), [1] diktor, [2] musiqa
     fc = (
         f"[1:a]atrim=start={v_start:.3f}:end={v_end:.3f},asetpts=PTS-STARTPTS,"
         "aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,highpass=f=80,"
-        f"volume={gain:.1f}dB,acompressor=threshold=0.08:ratio=3:attack=8:release=200:makeup=2.8,"
+        f"volume={gain:.1f}dB,acompressor=threshold=0.08:ratio=3:attack=8:release=200:makeup=3.3,"
         f"apad=whole_dur={total:.3f},asplit={3 if music else 2}[vo][sc]{'[sc2]' if music else ''};"
         f"[0:a]aformat=sample_fmts=fltp:channel_layouts=stereo,volume={bg_vol}[bg0];"
         "[bg0][sc]sidechaincompress=threshold=0.02:ratio=10:attack=15:release=400[bga];"
@@ -776,18 +790,22 @@ PLAIN_MUSIC_DB = float(os.environ.get("PLAIN_MUSIC_DB", "-9"))  # (eski usul) qo
 # musiqasi chap-o'ngga yoyilgan) — va u ham faqat gap paytida eshitiladi. Gap joylarini Silero VAD topadi (vad.py).
 # Qo'shiqsiz videoda (yoki PLAIN_BG=1 bo'lsa) kino ovozi avvalgidek to'liq qoladi.
 PLAIN_BG = os.environ.get("PLAIN_BG", "0").strip().lower() in ("1", "on", "ha", "yes", "true")
-PLAIN_MUSIC_LUFS = float(os.environ.get("PLAIN_MUSIC_LUFS", "-17"))  # oddiy videoda qo'shiq (quloq eshitadigan balandlik)
-STORY_MUSIC_LUFS = float(os.environ.get("STORY_MUSIC_LUFS", "-21"))  # hikoyada qo'shiq: doim bir xil, diktor ustida
+PLAIN_MUSIC_LUFS = float(os.environ.get("PLAIN_MUSIC_LUFS", "-15.5"))  # oddiy videoda qo'shiq (quloq eshitadigan balandlik)
+STORY_MUSIC_LUFS = float(os.environ.get("STORY_MUSIC_LUFS", "-19.5"))  # hikoyada qo'shiq: doim bir xil, diktor ustida
 PLAIN_MUSIC_RMS = float(os.environ.get("PLAIN_MUSIC_RMS", "-19"))  # qo'shiq balandligi (dBFS, butun qo'shiq o'rtachasi)
 PLAIN_DUCK_DB = float(os.environ.get("PLAIN_DUCK_DB", "0"))        # gapda qo'shiq pasayishi; 0 — doim bir xil (egasi so'ragan)
 PLAIN_VOICE_RMS = float(os.environ.get("PLAIN_VOICE_RMS", "-15"))  # personajlar ovozi (gap paytida, dBFS)
 # personajlar gapi: past aytilgan so'zlar ko'tariladi (kompressor), undoshlar aniqroq (3 kHz) — qo'shiq ostida ham tushunarli
 VOICE_CLEAR = os.environ.get("VOICE_CLEAR", "equalizer=f=3000:t=q:w=1:g=3,"
-                             "acompressor=threshold=0.07:ratio=4:attack=5:release=180:makeup=5")
+                             "acompressor=threshold=0.07:ratio=4:attack=5:release=180:makeup=6")
 # qo'shiqda gap chastotalari doimiy ozroq kesiladi: balandligi tushib-chiqmaydi, gap esa yopilmaydi
 MUSIC_ROOM = os.environ.get("MUSIC_ROOM", "equalizer=f=2200:t=q:w=0.7:g=-5")
 DIALOG_FILTER = os.environ.get("DIALOG_FILTER", "dialoguenhance=original=0:enhance=1:voice=8")
 DIALOG_FILTER = "" if DIALOG_FILTER.strip().lower() in ("", "0", "off", "yo'q") else DIALOG_FILTER
+STORY_BG = float(os.environ.get("STORY_BG", "0"))
+# DeepFilterNet3 (MIT/Apache): gap paytida ham orqadagi kino musiqasi va shovqinni olib tashlaydi, faqat odam ovozi
+# qoladi. Dastur Docker'da yuklab olinadi; topilmasa yoki xato bersa — avvalgi usul ishlaydi. O'chirish: DEEP_FILTER=0
+DEEP_FILTER = os.environ.get("DEEP_FILTER", "/usr/local/bin/deep-filter")
 DIALOG_DELAY = 1536   # dialoguenhance kechikishi, namunada (44.1/48 kHz da FFT 2048 − 512): kesib tashlanadi
 VAD_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "vad.py")
 ENV_SR = 8000         # balandlik egri chiziqlari (gate/duck) shu chastotada yoziladi
@@ -832,6 +850,31 @@ async def center_extract(movie_wav, dur, out):
     await run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", movie_wav, "-af",
                f"{af},atrim=0:{dur:.4f},apad=whole_dur={dur:.4f}", "-c:a", "pcm_s16le", "-t", f"{dur:.4f}", out],
               timeout=900)
+
+
+async def isolate_voice(voice, dur):
+    """voice (mono WAV) dan musiqa va shovqinni olib tashlaydi, joyiga yozadi. Bo'lmasa — False, fayl o'zgarmaydi."""
+    if not os.path.exists(DEEP_FILTER):
+        return False
+    base = os.path.splitext(voice)[0]
+    src, od = base + "_df.wav", base + "_df"
+    try:
+        await run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", voice, "-ar", "48000", "-ac", "1", "-c:a",
+                   "pcm_s16le", src], timeout=300)
+        await run([DEEP_FILTER, "-D", "-o", od, src], timeout=1500)
+        tmp = base + "_toza.wav"
+        await run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", os.path.join(od, os.path.basename(src)), "-af",
+                   f"aresample=44100,apad=whole_dur={dur:.4f}", "-c:a", "pcm_s16le", "-t", f"{dur:.4f}", tmp],
+                  timeout=300)
+        os.replace(tmp, voice)
+        return True
+    except (FFError, OSError) as e:
+        log.warning("ovozni musiqadan tozalab bo'lmadi, eski usulda qoladi: %r", e)
+        return False
+    finally:
+        shutil.rmtree(od, ignore_errors=True)
+        if os.path.exists(src):
+            os.remove(src)
 
 
 def _read_mono16(path):
@@ -898,7 +941,7 @@ async def plain_voice(movie_wav, total, src=None):
     base = os.path.splitext(movie_wav)[0]
     voice, meta, wav16 = base + "_voice.wav", base + "_voice.json", base + "_voice16.wav"
     st = os.stat(movie_wav)
-    key = (f"{st.st_mtime_ns}:{st.st_size}:{total:.3f}:{DIALOG_FILTER}:"
+    key = (f"{st.st_mtime_ns}:{st.st_size}:{total:.3f}:{DIALOG_FILTER}:{int(os.path.exists(DEEP_FILTER))}:"
            f"{src[0] if src else ''}:{float(src[1]) if src else 0:.3f}")
     try:
         with open(meta, encoding="utf-8") as f:
@@ -927,6 +970,9 @@ async def plain_voice(movie_wav, total, src=None):
             hop, p = pr
             how += ", Silero VAD"
         segs = speech_segments(p, hop)
+        if segs and await isolate_voice(voice, total):   # gap joylari topilgach: endi faqat odam ovozi qoladi
+            how += ", musiqadan tozalandi"
+            await voice_to_wav(voice, wav16)
         rms = speech_rms(wav16, segs)
     finally:
         try:
@@ -972,7 +1018,7 @@ def write_envelope(path, total, segs, inside, outside, pad=(0.15, 0.25), ramp=(0
     return path
 
 
-async def plain_voice_mix(video_path, movie_wav, total, out, music, target=-14.0, src=None):
+async def plain_voice_mix(video_path, movie_wav, total, out, music, target=TARGET_LUFS, src=None):
     """Qo'shiq (doim bir xil, gap paytida PLAIN_DUCK_DB ga past) + faqat gap paytidagi personajlar ovozi."""
     voice, segs, vrms = await plain_voice(movie_wav, total, src)
     base = os.path.splitext(out)[0]
@@ -1007,7 +1053,7 @@ async def plain_voice_mix(video_path, movie_wav, total, out, music, target=-14.0
                 pass
 
 
-async def plain_mux(video_path, movie_wav, total, out, music=None, size=None, target=-14.0, music_rel_db=None,
+async def plain_mux(video_path, movie_wav, total, out, music=None, size=None, target=TARGET_LUFS, music_rel_db=None,
                     src=None):
     """Oddiy video. Qo'shiq bo'lsa — plain_voice_mix: qo'shiq doim bir xil, faqat personajlar gapirganda biroz
     pasayadi; kinodan faqat personajlar ovozi qoladi (orqa fon eshitilmaydi). Qo'shiqsiz (yoki PLAIN_BG=1, yoki

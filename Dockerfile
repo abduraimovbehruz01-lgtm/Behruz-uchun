@@ -17,6 +17,12 @@ RUN pip install -r requirements.txt \
     && (pip install cryptg || echo "cryptg o'rnatilmadi - katta fayllar biroz sekinroq yuklanadi") \
     && (pip install "onnxruntime>=1.17" || echo "onnxruntime o'rnatilmadi - gap joylari balandlik bo'yicha topiladi")
 
+# Gapni kino musiqasidan tozalash (DeepFilterNet3, MIT/Apache-2.0). Yuklanmasa — bot eski usulda ishlayveradi
+RUN python -c "import urllib.request as u,hashlib,os; \
+d=u.urlopen('https://github.com/Rikorose/DeepFilterNet/releases/download/v0.5.6/deep-filter-0.5.6-x86_64-unknown-linux-musl',timeout=120).read(); \
+assert hashlib.sha256(d).hexdigest()=='70775e251eee44c0f2451a1e833326cf8bcbbe304d3e7cd12851e6fce72ef7da'; \
+p='/usr/local/bin/deep-filter'; open(p,'wb').write(d); os.chmod(p,0o755)" || echo "deep-filter yuklanmadi"
+
 COPY *.py silero_vad.onnx LICENSE-silero-vad.txt ./
 # Kino/anime kodi yozuvi uchun shriftlar (SIL Open Font License, litsenziyalari shu papkada)
 COPY fonts ./fonts
