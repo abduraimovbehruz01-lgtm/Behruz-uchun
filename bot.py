@@ -99,8 +99,8 @@ MAX_BYTES = int(float(os.environ.get("MAX_FILE_GB", "2")) * 1024 ** 3)
 DL_WORKERS = int(os.environ.get("DOWNLOAD_WORKERS", "6"))
 BOT_API_LIMIT = 20 * 1024 * 1024
 TAIL = 0.8  # oxirgi gapdan keyin video yana shuncha soniya davom etadi
-DEFAULT_LEN = int(os.environ.get("VIDEO_LEN", "180"))  # hikoya uzunligi (soniya), /uzunlik bilan o'zgaradi
-LEN_CHOICES = (60, 90, 120, 150, 180, 240)
+DEFAULT_LEN = int(os.environ.get("VIDEO_LEN", "120"))  # hikoya uzunligi (soniya), /uzunlik bilan o'zgaradi
+LEN_CHOICES = (60, 90, 120)   # 2026-12-25: egasi — ovozli video ko'pi bilan 2 daqiqa
 VIDEO_EXT = re.compile(r"\.(mkv|mp4|avi|mov|m4v|webm|ts|wmv|flv|mpg|mpeg|3gp)$", re.I)
 
 bot = Bot(BOT_TOKEN or "0:none", default=DefaultBotProperties(parse_mode=ParseMode.HTML))
@@ -392,7 +392,7 @@ def spoken_end_text(job):
 
 def cta_item(job, matn=None):
     dur = job.duration
-    strong = [m["t"] for m in (job.moments or []) if m.get("kuchli") and m["t"] < dur * 0.92]
+    strong = [m["t"] for m in (job.moments or []) if m.get("kuchli") and m["t"] < dur * 0.8]
     if strong:
         t = strong[-1]
         a, b = max(0.0, t - 4), min(dur, t + 26)
@@ -435,20 +435,26 @@ def end_note(job, end):
 
 
 async def write_checked(job):
-    """Matn yozdiradi; juda qisqa chiqsa (kerakligining 85% idan kam) — ko'pi bilan 2 marta uzunroq qilib qayta yozdiradi."""
-    res = await gem.write_script(HTTP, job.name, job.duration, job.moments, job.variant, job.target_sec,
-                                 job.summary, job.characters)
-    words = sum(len((x.get("matn") or "").split()) for x in res.get("jumlalar") or [])
-    need = job.target_sec * gemini.WORDS_PER_SEC
+    """Qiziqtiruvchi matn yozdiradi; juda qisqa yoki uzun chiqsa — ko'pi bilan 2 marta qayta yozdiradi va kerakli
+    uzunlikka eng yaqinini oladi (video 2 daqiqadan oshmasin)."""
+    lo, hi = gemini.script_words(job.target_sec)
+
+    async def write(**k):
+        res = await gem.write_script(HTTP, job.name, job.duration, job.moments, job.variant, job.target_sec,
+                                     job.summary, job.characters, **k)
+        return res, sum(len((x.get("matn") or "").split()) for x in res.get("jumlalar") or [])
+
+    def miss(w):
+        return max(0, lo * 0.9 - w, w - hi * 1.05)
+
+    res, words = await write()
     for _ in range(2):
-        if words >= 0.85 * need:
+        if not miss(words):
             break
-        log.info("matn qisqa: %d so'z (kerak ~%d) — qayta yozdiriladi", words, need)
+        log.info("matn uzunligi mos emas: %d so'z (kerak %d–%d) — qayta yozdiriladi", words, lo, hi)
         try:
-            res2 = await gem.write_script(HTTP, job.name, job.duration, job.moments, job.variant, job.target_sec,
-                                          job.summary, job.characters, too_short=words)
-            w2 = sum(len((x.get("matn") or "").split()) for x in res2.get("jumlalar") or [])
-            if w2 > words:
+            res2, w2 = await write(**({"too_short": words} if words < lo else {"too_long": words}))
+            if len(res2.get("jumlalar") or []) >= 2 and miss(w2) < miss(words):
                 res, words = res2, w2
         except Exception as e:
             log.warning("qayta yozish bo'lmadi: %r", e)
@@ -736,7 +742,7 @@ async def resume_job(uid, chat_id):
         job.script, job.moments = meta["script"], meta.get("moments") or []
         job.summary, job.characters = meta.get("summary") or "", meta.get("characters") or []
         job.title, job.caption, job.tags = meta.get("title") or "", meta.get("caption") or "", meta.get("tags") or []
-        job.target_sec = int(meta.get("target_sec") or DEFAULT_LEN)
+        job.target_sec = min(LEN_CHOICES[-1], int(meta.get("target_sec") or DEFAULT_LEN))
         job.kind, job.kind_manual = meta.get("kind") or "kino", bool(meta.get("kind_manual"))
         job.music_id, job.no_music = meta.get("music_id"), bool(meta.get("no_music"))
         if not END_SPOKEN_ON:
@@ -1415,8 +1421,8 @@ async def finish_plain(job, layout, st=None, caption=True):
 async def get_len(chat_id):
     try:
         lib = await music.load(bot, chat_id, WORK_DIR)
-        if chat_id == MAIN_OWNER and int(lib.get("uz_v") or 0) < 2 and not lib.get("_tmp"):
-            lib["uzunlik"], lib["uz_v"] = DEFAULT_LEN, 2   # 2026-12-25: egasi yana uzunroq matn so'radi (2,5 → 3 daqiqa)
+        if chat_id == MAIN_OWNER and int(lib.get("uz_v") or 0) < 3 and not lib.get("_tmp"):
+            lib["uzunlik"], lib["uz_v"] = DEFAULT_LEN, 3   # 2026-12-25: egasi — ko'pi bilan 2 daqiqa, qiziqtiruvchi
             music.save_soon(bot, chat_id)
         v = int(lib.get("uzunlik") or DEFAULT_LEN)
         return v if v in LEN_CHOICES else DEFAULT_LEN
@@ -1825,7 +1831,8 @@ async def gemini_tts_job(job):
         snap = [dict(x) for x in job.script]
         sentences = [s["matn"] for s in snap]
         path = os.path.join(job.dir, f"gemini_{int(time.time())}.mp3")
-        info = await ovozbot.narrate(job.chat_id, "\n\n".join(sentences), path, notify=st.soon, story=True)
+        info = await ovozbot.narrate(job.chat_id, "\n\n".join(sentences), path, notify=st.soon, story=True,
+                                     max_sec=LEN_CHOICES[-1] - TAIL - 0.5)
         log.info("gemini ovoz: %s, %.0fs, %s", info["label"], info["dur"], info["model"])
         await st.set(f"✅ Ovoz tayyor: {esc(info['label'])}, {fmt_sec(info['dur'])}", force=True)
         async with job.lock:
@@ -2012,7 +2019,7 @@ mangabot.setup(bot=bot, dp=dp, allowed=owner_only, short_err=short_err, work_dir
                ovoz=ovozbot if GEMINI_API_KEY else None, ovoz_err=ovoz.TTSError, ovoz_friendly=ovoz.friendly)
 
 WELCOME = (
-    "Salom! 🎬 Men kinodan 1 daqiqalik qisqa hikoya-video yasayman.\n\n"
+    "Salom! 🎬 Men kinodan 2 daqiqagacha qiziqtiruvchi ovozli video yasayman.\n\n"
     "1) Kinoni shu yerga <b>fayl qilib</b> yuboring yoki kanalingizdan forward qiling (2 GB gacha).\n"
     + ("2) Kino nomini va kodini yozasiz.\n" if ASK_CODE else "2) Kino nomini yozasiz.\n") +
     "3) Men hikoya matnini yozib beraman — uni o‘qib, <b>ovozli xabar</b> yuborasiz.\n"
@@ -2953,7 +2960,7 @@ async def on_startup():
             BotCommand(command="kod", description="Kino kodini o‘zgartirish"),
             BotCommand(command="musiqa", description="Qo‘shiqlar ro‘yxati"),
             BotCommand(command="janr", description="Qo‘shiq janrini to‘g‘rilash"),
-            BotCommand(command="uzunlik", description="Video uzunligi (1–4 daqiqa)"),
+            BotCommand(command="uzunlik", description="Video uzunligi (1–2 daqiqa)"),
             BotCommand(command="ovoz", description="ElevenLabs diktorini tanlash"),
         ] if (ASK_CODE or c.command != "kod") and (ELEVEN_KEY or c.command != "ovoz")])
     except Exception as e:

@@ -188,58 +188,69 @@ def scene_prompt(name, k, n, start, length):
     )
 
 
-WORDS_PER_SEC = 2.15   # diktor tezligi (o'lchangan: 113 so'z — 54 s, 220 so'z — 107 s)
+WORDS_PER_SEC = 1.95   # diktor tezligi (o'lchangan: 220 so'z — 107 s, «Jurnalist» ohangida ~370 so'z — 188 s)
 
 
-def script_prompt(name, duration, moments, variant=0, target_sec=120, summary="", characters=None, too_short=0):
-    lines = moment_lines(moments)
+def script_words(target_sec):
+    """Matnda necha so'z bo'lsin (kami, ko'pi): oxiridagi «kod» gapi va pauzalarga 12 soniya qoldiriladi."""
+    w = max(40, target_sec - 12) * WORDS_PER_SEC
+    return int(w * 0.85), int(w)
+
+
+def teaser_moments(moments, duration):
+    """Kinoning oxirgi 20 foizidagi lahzalar matnga ham, kadrlarga ham berilmaydi — tugashi ochilib qolmasin."""
+    early = [m for m in moments if m["t"] <= duration * 0.8]
+    return early if len(early) >= 5 else moments
+
+
+def script_prompt(name, duration, moments, variant=0, target_sec=120, summary="", characters=None, too_short=0,
+                  too_long=0):
+    lines = moment_lines(teaser_moments(moments, duration))
     chars = "\n".join(f"- {c['ism']}: {c['kim']}" for c in (characters or [])[:25])
-    words = int(round(target_sec * WORDS_PER_SEC))
-    w_lo, w_hi = int(words * 0.9), int(words * 1.1)
-    s_lo, s_hi = max(6, round(words / 14)), max(9, round(words / 10))
+    w_lo, w_hi = script_words(target_sec)
+    s_lo, s_hi = max(6, round(w_lo / 11)), max(9, round(w_hi / 9))
     extra = "\nWrite a NEW version that differs from earlier ones (another hook and wording)." if variant else ""
     if too_short:
-        extra += (f"\nIMPORTANT: your previous attempt had only {too_short} words — far too short. This time write "
-                  f"AT LEAST {w_lo} words in {s_lo}–{s_hi} sentences: tell more of the story, more details and "
-                  "characters' motives.")
+        extra += (f"\nIMPORTANT: your previous attempt had only {too_short} words — too short. This time write "
+                  f"{w_lo}–{w_hi} words in {s_lo}–{s_hi} sentences: more tension and concrete details inside the chosen "
+                  "moments, NOT more plot.")
+    if too_long:
+        extra += (f"\nIMPORTANT: your previous attempt had {too_long} words — too long. The hard limit is {w_hi} words: "
+                  "drop the weakest moment and every explaining sentence.")
     return (
-        "You write viral Uzbek Instagram Reels movie recaps («kino qisqacha mazmuni»).\n"
+        "You write the voice-over of viral Uzbek Instagram Reels movie TEASERS. Your only goal: a person who watches "
+        "the video must badly want to find and watch the movie. This is NOT a recap and NOT a review: a viewer who "
+        "learns the whole story has no reason to watch the movie.\n"
         f"Movie: «{name}», length {fmt_ts(duration)}.\n"
-        + (f"Summary of the movie:\n{summary}\n" if summary else "")
+        + (f"Summary of the movie (only for your own understanding; never retell it):\n{summary}\n" if summary else "")
         + (f"Main characters:\n{chars}\n" if chars else "")
-        + "Key moments of the movie with timestamps (movie time):\n"
+        + "Moments of the movie with timestamps (movie time):\n"
         f"{lines}\n\n"
-        "Write a narration script in Uzbek (Latin script; lively spoken but correct literary Uzbek; write o‘ and g‘ "
-        f"with the ‘ sign) that a narrator will read aloud in about {int(target_sec)} seconds ({w_lo}–{w_hi} words "
-        "in total).\n"
+        "Write the narration in Uzbek (Latin script; lively spoken but correct literary Uzbek; write o‘ and g‘ "
+        f"with the ‘ sign): {w_lo}–{w_hi} words in total, NEVER more than {w_hi}.\n"
+        "Structure:\n"
+        "1) HOOK — sentence 1, at most 12 words: throw the viewer straight into the strangest, most dangerous or most "
+        "absurd situation of the story and leave a question open. Style examples (do not copy them): «Bu odam "
+        "uyg‘onganda, hamma uni o‘lgan deb hisoblardi.», «Unga atigi bitta qoida aytishgandi, u esa birinchi "
+        "kechadayoq buzdi.» Never start with «Bir bor ekan», «Bu kinoda» or a description of the place.\n"
+        "2) SITUATION — 2–3 short sentences: who the hero is, what trouble he is in and what he can lose. Nothing more.\n"
+        "3) TENSION — only 3–4 of the MOST gripping moments (highest score n/10, [KUCHLI]), each stronger than the "
+        "previous one. Bring every moment to its peak and CUT IT OFF before the outcome: never say how it was solved, "
+        "who did it or what was behind the door. Skip everything between the moments.\n"
+        "4) CLIFFHANGER — the last 1–2 sentences: the most frightening or most intriguing point, broken off so that the "
+        "biggest question of the story stays unanswered.\n"
         "Rules:\n"
-        f"- {s_lo}–{s_hi} sentences, most of them 6–18 words, easy to read aloud.\n"
-        "- Sentence 1 is a strong hook of at most 12 words that stops the scrolling: throw the viewer straight into the "
-        "strangest, most dangerous or most absurd situation of the story and leave a question open. Style examples "
-        "(do not copy them): «Bu odam uyg‘onganda, hamma uni o‘lgan deb hisoblardi.», «Unga atigi bitta qoida "
-        "aytishgandi, u esa birinchi kechadayoq buzdi.» Never start with «Bir bor ekan», «Bu kinoda» or a description "
-        "of the place.\n"
-        "- Keep the tension alive to the last word: every 3–4 sentences bring a new turn, secret, threat or mistake, "
-        "and end that sentence so that the viewer needs the next one («Ammo u bir narsani bilmasdi.» — in your own "
-        "words, never the same phrase twice).\n"
-        "- Always make clear what the hero wants, what he will lose if he fails, and what he feels. Show it with "
-        "concrete details from the movie (an object, a line, an action), not with general words like «qiziqarli "
-        "voqealar», «kutilmagan hodisalar», «hammasi o‘zgarib ketadi».\n"
-        "- Vary the rhythm: mix short punches of 3–6 words with longer sentences. Active verbs, spoken words, no "
-        "bookish phrases. At most 2 questions to the viewer in the whole text.\n"
-        "- Build the story on the MOST GRIPPING moments: the ones marked [KUCHLI] or with the highest score (n/10) must "
-        "get most of the words and be told in detail, step by step. Squeeze calm moments into one short linking "
-        "sentence or skip them. Never spend two sentences in a row on something dull.\n"
-        "- Use only facts from the summary and moments above; do not invent events. If there is little material, "
-        "tell the given events in more detail: causes, reactions, consequences.\n"
-        "- The viewer has NEVER seen this movie and must fully understand the story: right after the hook make clear "
-        "where it happens and who the main hero is; introduce every character the first time with who they are "
-        "(e.g. «Rubining asrab olgan onasi Karla», «maxfiy tashkilot UNIT rahbari Keyt»); explain the main conflict; "
-        "connect events with cause and effect (chunki, shuning uchun, ammo, keyin); never leave a name, place, "
-        "organization or term unexplained; one idea per sentence.\n"
-        "- After the hook retell the story in chronological order, in the present tense, simply and vividly.\n"
-        "- Do NOT reveal the ending: stop at the most intense moment; the last sentence must leave the "
-        "biggest question of the story unanswered.\n"
+        f"- {s_lo}–{s_hi} sentences, most of them 4–14 words, easy to read aloud. Mix short punches with longer ones.\n"
+        "- Do NOT go through the plot event by event («keyin…, so‘ng…, ertasi kuni…»). Hide the key secret, hint that "
+        "it exists, and make the viewer guess. Do not explain motives, solutions, the villain's identity, twists or "
+        "deaths. NEVER reveal or hint at how the movie ends.\n"
+        "- It must still be clear to someone who has never seen the movie: introduce a character with who he is "
+        "(e.g. «yosh shifokor Aziz»), use at most 3 names, no unexplained terms.\n"
+        "- Show tension with concrete details from the movie (an object, a line, an action), not with empty praise or "
+        "general words like «qiziqarli voqealar», «kutilmagan hodisalar», «hammasi o‘zgarib ketadi», «bu kinoni albatta "
+        "ko‘ring».\n"
+        "- Use only facts from the summary and moments above; do not invent events and do not promise what is not in the "
+        "movie. Present tense, active verbs, spoken words. At most 2 questions to the viewer.\n"
         "- NEVER say the movie's title (in any language) in the narration — viewers must not learn which movie it is; "
         "character names are fine.\n"
         "- No greetings, no call to action, no hashtags, no emojis.\n"
@@ -505,8 +516,9 @@ class Gemini:
         return list(dict.fromkeys(genres))[:3], str(data.get("kayfiyat") or "").strip()[:60]
 
     async def write_script(self, session, name, duration, moments, variant=0, target_sec=120, summary="",
-                           characters=None, too_short=0):
-        parts = [{"text": script_prompt(name, duration, moments, variant, target_sec, summary, characters, too_short)}]
+                           characters=None, too_short=0, too_long=0):
+        parts = [{"text": script_prompt(name, duration, moments, variant, target_sec, summary, characters, too_short,
+                                        too_long)}]
         return await self.generate_json(session, parts, SCRIPT_SCHEMA, temperature=0.9 if variant else 0.75,
                                         timeout=300, prefer_strong=True)
 

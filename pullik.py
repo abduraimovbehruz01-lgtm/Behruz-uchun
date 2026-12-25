@@ -1069,7 +1069,7 @@ def customer_commands():
     return [BotCommand(command="start", description="Boshlash"), BotCommand(command="hisob", description="Jetonlarim"),
             BotCommand(command="jeton_olish", description="Jeton sotib olish"),
             BotCommand(command="diktor", description="Diktor ovozini tanlash"),
-            BotCommand(command="uzunlik", description="Video uzunligi (1–4 daqiqa)"),
+            BotCommand(command="uzunlik", description="Video uzunligi (1–2 daqiqa)"),
             BotCommand(command="yordam", description="Yordam"),
             BotCommand(command="bekor", description="Joriy ishni to‘xtatish")]
 

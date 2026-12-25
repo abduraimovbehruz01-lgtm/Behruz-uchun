@@ -312,16 +312,21 @@ async def _status(msg, text):
             pass
 
 
-async def narrate(chat_id, text, out_mp3, notify=None, story=True):
+async def narrate(chat_id, text, out_mp3, notify=None, story=True, max_sec=None):
     """Hikoya/manga uchun: matnni joriy sozlamalar bilan o'qitib out_mp3 ga yozadi (ohang «Oddiy» bo'lsa —
-    «Hikoyachi»). Qaytaradi {"label", "dur", "model"}. Xatoda ovoz.TTSError."""
+    «Hikoyachi»). max_sec — ovoz shundan uzun chiqsa, ozgina tezlashtiriladi. Qaytaradi {"label", "dur", "model"}. Xatoda ovoz.TTSError."""
     st = await get_settings(chat_id)
     if story and st["s"] == "oddiy":
         st = dict(st, s="hikoya")
     d = os.path.dirname(out_mp3) or D.work_dir
     res = await ovoz.make_audio(D.http(), D.key, text, st, d, notify=notify)
     try:
-        dur = await ovoz.finalize(res["raw"], out_mp3, st["x"])
+        x = st["x"]
+        if max_sec:
+            raw = await ovoz.video.audio_duration(res["raw"])
+            if raw / x > max_sec:
+                x = min(max(1.25, x), raw / max_sec)
+        dur = await ovoz.finalize(res["raw"], out_mp3, x)
     finally:
         try:
             os.remove(res["raw"])
