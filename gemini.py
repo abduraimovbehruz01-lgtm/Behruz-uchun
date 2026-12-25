@@ -399,7 +399,7 @@ FILLER = re.compile(r"ostin.?ustun|tubdan o.zgar|butunlay o.zgar|o.zgarib ket|ch
 
 
 # Yalang'ochlik va behayo gaplar matnda bo'lmaydi (Instagram qoidasi; qahramon maktab o'quvchisi bo'lishi ham mumkin)
-INDECENT = re.compile(r"yechin|yalang.och|kiyim\w* (?:ol|yech)|porno|erotik|jinsiy|shahvoniy|behayo|to.shak|striptiz", re.I)
+INDECENT = re.compile(r"yechin|yalang.och|kiyim\w*ini (?:olib|tortib|yech)|porno|erotik|jinsiy|shahvoniy|behayo|to.shak|striptiz", re.I)
 
 
 def decent(sentences):
