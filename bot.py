@@ -28,6 +28,7 @@ from aiogram.webhook.aiohttp_server import SimpleRequestHandler, setup_applicati
 import dublaj
 import eleven
 import gemini
+import kadr
 import kalit
 import kodyozuv
 import mangabot
@@ -202,6 +203,7 @@ class Job:
     caption: str = ""
     tags: list = field(default_factory=list)
     voice: str | None = None
+    kadrlar: list | None = None                       # kinoning kalit kadrlari: [(vaqt, rasm fayli)] (kadr.py)
     voice_script: list | None = None                  # ovoz yozilgan/o'qitilgan paytdagi matn (sahnalar shunga moslanadi)
     voice_parts: list = field(default_factory=list)   # [(fayl, soniya)] — ovoz bir nechta xabarda kelsa
     voice_anchors: dict | None = None                 # ElevenLabs bergan gap boshlanish vaqtlari
@@ -1033,6 +1035,7 @@ async def render(job):
         vfiles, afiles, used = [], [], []
         kod = await code_overlay(job, st)   # kod videoga yoziladi: uslubi shu kino uchun tanlanadi
         await st.set("⏳ Navbat kutilmoqda…", force=True)
+        await match_shots(job, st, script, shots)
         async with HEAVY:
             t0 = time.time()
             starts = []
@@ -1049,7 +1052,11 @@ async def render(job):
 
             for i, sh in enumerate(shots):
                 d = sh["frames"] / video.FPS
-                t = await video.choose_start(job.movie, sh["t"], d, job.duration, used)
+                if sh.get("aniq") and not video._overlaps(sh["t"], d, used, gap=0.0):
+                    t = sh["t"]                 # ko'rib tanlangan kadr — siljitilmaydi
+                else:                           # taxminiy joy keyingi gaplarga tanlangan kadrlarni band qilmasin
+                    keep = [(x["t"], x["t"] + x["frames"] / video.FPS) for x in shots[i + 1:] if x.get("aniq")]
+                    t = await video.choose_start(job.movie, sh["t"], d, job.duration, used + keep)
                 used.append((t, t + d))
                 starts.append(t)
                 vo, ao = await render_one(i)
@@ -1234,6 +1241,29 @@ def fallback_scenes(job, excl):
     return res
 
 
+async def match_shots(job, st, script, shots):
+    """Kadrlarni kinoni ko'rib, diktor gaplariga moslaydi (kadr.py). Ishlamasa — taxminiy joylar qoladi."""
+    try:
+        t0 = time.time()
+        if not job.kadrlar:
+            await st.set("👀 Kino kadrlari ko‘rib chiqilmoqda…", force=True)
+            async with HEAVY:
+                job.kadrlar = await kadr.index(job.movie, os.path.join(job.dir, "kadrlar"), job.duration)
+            log.info("kadrlar olindi: %d ta, %.0fs", len(job.kadrlar), time.time() - t0)
+        job.last = time.time()
+        await st.set("👀 Har bir gapga mos kadr tanlanmoqda… (1–4 daqiqa)", force=True)
+        await kadr.match(gem, HTTP, job, script, shots, job.kadrlar)
+        log.info("kadr moslash: %.0fs", time.time() - t0)
+    except Exception as e:
+        log.warning("kadrlarni ko'rib moslab bo'lmadi, taxminiy joylar qoladi: %r", e)
+        try:
+            await bot.send_message(job.chat_id, "⚠️ Gemini kadrlarni ko‘rib chiqa olmadi, shuning uchun bu videoda kadrlar "
+                                                "taxminan tanlanadi. Gapga mos kelmaydigan joylar bo‘lishi mumkin.")
+        except Exception:
+            pass
+    job.last = time.time()
+
+
 async def clean_shots(job, st, shots, starts, used, render_one):
     """Qirqilgan sahnalarda begona yozuv (kinoga kuydirilgan reklama, titr) bo'lsa — o'sha sahnalar boshqa joydan
     qayta olinadi. Avval arzon belgilar, keyin Gemini kadrlarga qarab tasdiqlaydi. Ko'pi bilan 3 aylana."""
@@ -1266,8 +1296,9 @@ async def clean_shots(job, st, shots, starts, used, render_one):
             for i in bad:
                 d = shots[i]["frames"] / video.FPS
                 busy = [u for j, u in enumerate(used) if j != i] + avoid
-                t0, best = starts[i], None
-                for off in (18, -22, 40, -45, 75, -80, 130, -140, 220):
+                t0 = starts[i]
+                best = next((t for t in shots[i].get("zaxira") or [] if not video._overlaps(t, d, busy)), None)
+                for off in () if best is not None else (18, -22, 40, -45, 75, -80, 130, -140, 220):
                     t = t0 + off
                     if not min(150.0, job.duration * 0.03) <= t <= job.duration * 0.85:
                         continue

@@ -106,6 +106,10 @@ Ro‘yxat bot chatidagi qadalgan «musiqalar.json» faylida turadi. Ilgari qadal
 - qadalgan ro‘yxat topilmasa (yoki hali tiklanmagan bo‘lsa), bot chat tarixidan (MTProto, `API_ID`/`API_HASH` kerak) barcha «musiqalar.json» nusxalarini topib, qo‘shiqlarni birlashtiradi, yagona ro‘yxatni qadaydi va eskilarini pindan oladi. O‘chirilgan qo‘shiqlar qaytib qolmaydi. Bu fonda ishlaydi (bir martalik, 1–5 daqiqa); tugaganda bot «🎵 Qo‘shiqlar ro‘yxati tiklandi» deb yozadi;
 - server uxlab yotganda bosilgan eski tugmalar endi xato bermaydi — tugma bajariladi.
 
+## Kadrlarni diktor gapiga moslash
+
+Hikoya-videoda kadrlar kinoni **ko‘rib** tanlanadi (`kadr.py`): butun kinoning kalit kadrlari kichik rasm qilib olinadi, Gemini avval har gapga mos joyni, keyin shu joydan aniq kadrlarni tanlaydi (bitta videoga 2 ta so‘rov). Gemini ishlamasa, eski taxminiy joylar qoladi va bot bu haqda yozadi.
+
 ## Oddiy video (ovozsiz, musiqali)
 
 Matn tagidagi yoki tayyor video tagidagi «🎵 Oddiy video» tugmasi:

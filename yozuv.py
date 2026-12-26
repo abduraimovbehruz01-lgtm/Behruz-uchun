@@ -104,7 +104,7 @@ PROMPT = (
     "If there is nothing, return an empty list. Give \"n\" and \"tur\" for every bad frame.")
 
 
-def sheet(frames, cols=8):
+def sheet(frames, cols=8, first=0):
     from PIL import Image, ImageDraw, ImageFont
     rows = (len(frames) + cols - 1) // cols
     h, w = frames[0].shape[:2]
@@ -114,7 +114,7 @@ def sheet(frames, cols=8):
     for i, f in enumerate(frames):
         x, y = (i % cols) * (w + 4), (i // cols) * (h + 4)
         im.paste(Image.fromarray(f), (x, y))
-        t = str(i + 1)
+        t = str(first + i + 1)
         d.rectangle((x, y, x + 10 + 10 * len(t), y + 21), fill=(0, 0, 0))
         d.text((x + 4, y), t, fill=(255, 230, 0), font=font)
     b = io.BytesIO()
