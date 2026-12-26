@@ -108,7 +108,7 @@ Ro‘yxat bot chatidagi qadalgan «musiqalar.json» faylida turadi. Ilgari qadal
 
 ## Kadrlarni diktor gapiga moslash
 
-Hikoya-videoda kadrlar kinoni **ko‘rib** tanlanadi (`kadr.py`): butun kinoning kalit kadrlari kichik rasm qilib olinadi, Gemini avval har gapga mos joyni, keyin shu joydan aniq kadrlarni tanlaydi (bitta videoga 2 ta so‘rov). Gemini ishlamasa, eski taxminiy joylar qoladi va bot bu haqda yozadi.
+Bot kinoni **ko‘radi** (`kadr.py`): butun kinoning kalit kadrlari kichik rasm qilib olinadi. 1) Matn yozishdan oldin Gemini ovozdan yozilgan lahzalar va qahramonlarni kadrlarga qarab tuzatadi; 2) tayyor matn kino bilan solishtiriladi, kinoga zid gaplar almashtiriladi va har gapning joyi yoziladi; 3) yig‘ishda shu joydan aniq kadrlar tanlanadi, bir xil rakurs takrorlanmaydi. Jami 3 ta so‘rov. Mijoz o‘zi yozgan matn o‘zgartirilmaydi, unga faqat joy topiladi. Gemini ishlamasa, eski tartib qoladi va bot bu haqda yozadi.
 
 ## Oddiy video (ovozsiz, musiqali)
 

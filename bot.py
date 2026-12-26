@@ -203,6 +203,8 @@ class Job:
     caption: str = ""
     tags: list = field(default_factory=list)
     voice: str | None = None
+    korildi: bool = False                             # lahzalar kinoni ko'rib tuzatilganmi (kadr.watch)
+    asl_nomi: str = ""                                # Gemini tanigan asl nomi va yili (syujetni topish uchun)
     kadrlar: list | None = None                       # kinoning kalit kadrlari: [(vaqt, rasm fayli)] (kadr.py)
     voice_script: list | None = None                  # ovoz yozilgan/o'qitilgan paytdagi matn (sahnalar shunga moslanadi)
     voice_parts: list = field(default_factory=list)   # [(fayl, soniya)] — ovoz bir nechta xabarda kelsa
@@ -442,9 +444,59 @@ def end_note(job, end):
     return f"\n🎙 Matn oxiriga qo‘shildi: «{esc(end)}» — o‘zingiz o‘qisangiz, shu gapni ham o‘qing."
 
 
+async def get_frames(job, st):
+    """Kinoning kichik kadrlari (bir marta olinadi, matn yozishda ham, kadr tanlashda ham ishlatiladi)."""
+    if not job.kadrlar:
+        t0 = time.time()
+        await st.set("👀 Kino kadrlari olinmoqda…", force=True)
+        async with HEAVY:
+            job.kadrlar = await kadr.index(job.movie, os.path.join(job.dir, "kadrlar"), job.duration)
+        log.info("kadrlar olindi: %d ta, %.0fs", len(job.kadrlar), time.time() - t0)
+    job.last = time.time()
+    return job.kadrlar
+
+
+async def write_story(job, st):
+    """Kinoni ko'rish → matn → matnni kino bilan solishtirish. Ko'rish ishlamasa, matn eskicha (ovozdan) yoziladi."""
+    blind = False
+    if not job.korildi and job.movie:
+        try:
+            frames = await get_frames(job, st)
+            await st.set("👀 Gemini kinoni ko‘ryapti: kim kim, nima bo‘lyapti… (1–4 daqiqa)", force=True)
+            await kadr.watch(gem, HTTP, job, frames)
+            job.korildi = True
+            asyncio.create_task(remember_job(job))
+        except Exception as e:
+            blind = True
+            log.warning("kinoni ko'rib bo'lmadi, matn ovozdan yoziladi: %r", e)
+    await st.set("✍️ Hikoya matni yozilmoqda…", force=True)
+    script = build_script(job, await write_checked(job))
+    if job.movie:
+        try:
+            frames = await get_frames(job, st)
+            await st.set("🔎 Matn kino bilan solishtirilmoqda… (1–3 daqiqa)", force=True)
+            await kadr.check_text(gem, HTTP, job, script, frames)
+        except Exception as e:
+            blind = True
+            log.warning("matnni kino bilan solishtirib bo'lmadi: %r", e)
+    job.last = time.time()
+    if blind:
+        await warn(job, "⚠️ Gemini kinoni to‘liq ko‘ra olmadi (limit tugagan yoki Google band). Matnda xato bo‘lishi mumkin: "
+                        "ovozga o‘qitishdan oldin tekshiring yoki keyinroq «🔄 Boshqa matn» ni bosing.")
+    return script
+
+
+async def warn(job, text):
+    try:
+        await bot.send_message(job.chat_id, text)
+    except Exception:
+        pass
+
+
 async def write_checked(job):
     """Qiziqtiruvchi matn: reja → matn → muharrir → kadrlar (gemini.write_script)."""
-    res = await gem.write_script(HTTP, job.name, job.duration, job.moments, job.variant, job.target_sec,
+    name = f"{job.name} ({job.asl_nomi})" if job.asl_nomi else job.name
+    res = await gem.write_script(HTTP, name, job.duration, job.moments, job.variant, job.target_sec,
                                  job.summary, job.characters)
     items = res.get("jumlalar") or []
     log.info("matn: %d so'z, %d gap, model %s", gemini.count_words([x.get("matn") or "" for x in items]), len(items),
@@ -706,7 +758,8 @@ async def remember_job(job):
             meta["plain"] = {"cands": job.plain["cands"], "idx": job.plain.get("idx", -1),
                              "used": [list(x) for x in job.plain.get("used", [])]}
         if job.moments:  # Gemini topgan lahzalar — davom ettirishda kinoni qayta eshittirish shart emas
-            meta.update(moments=job.moments, summary=job.summary, characters=job.characters)
+            meta.update(moments=job.moments, summary=job.summary, characters=job.characters, korildi=job.korildi,
+                        asl_nomi=job.asl_nomi)
         if job.genres:
             meta.update(genres=job.genres, mood=job.mood)
         if job.script:  # matn ham saqlanadi — davom ettirishda Gemini qayta ishlamaydi
@@ -746,6 +799,7 @@ async def resume_job(uid, chat_id):
     if meta.get("moments"):
         job.moments = meta["moments"]
         job.summary, job.characters = meta.get("summary") or "", meta.get("characters") or []
+        job.korildi, job.asl_nomi = bool(meta.get("korildi")), meta.get("asl_nomi") or ""
     if meta.get("script"):
         job.script, job.moments = meta["script"], meta.get("moments") or []
         job.summary, job.characters = meta.get("summary") or "", meta.get("characters") or []
@@ -906,8 +960,7 @@ async def analyse(job):
                 await wait_for(lambda: job.code, 1800)
             job.target_sec = await get_len(job.chat_id)
             t0 = time.time()
-            res = await write_checked(job)
-            job.script = build_script(job, res)
+            job.script = await write_story(job, st)
             log.info("matn yozildi: %.0fs", time.time() - t0)
         job.last = time.time()
         asyncio.create_task(remember_job(job))
@@ -973,8 +1026,7 @@ async def regen(job):
     try:
         job.variant += 1
         job.target_sec = await get_len(job.chat_id)
-        res = await write_checked(job)
-        job.script = build_script(job, res)
+        job.script = await write_story(job, st)
         asyncio.create_task(remember_job(job))
         await st.delete()
         await send_script(job)
@@ -1245,12 +1297,7 @@ async def match_shots(job, st, script, shots):
     """Kadrlarni kinoni ko'rib, diktor gaplariga moslaydi (kadr.py). Ishlamasa — taxminiy joylar qoladi."""
     try:
         t0 = time.time()
-        if not job.kadrlar:
-            await st.set("👀 Kino kadrlari ko‘rib chiqilmoqda…", force=True)
-            async with HEAVY:
-                job.kadrlar = await kadr.index(job.movie, os.path.join(job.dir, "kadrlar"), job.duration)
-            log.info("kadrlar olindi: %d ta, %.0fs", len(job.kadrlar), time.time() - t0)
-        job.last = time.time()
+        await get_frames(job, st)
         await st.set("👀 Har bir gapga mos kadr tanlanmoqda… (1–4 daqiqa)", force=True)
         await kadr.match(gem, HTTP, job, script, shots, job.kadrlar)
         log.info("kadr moslash: %.0fs", time.time() - t0)
