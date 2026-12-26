@@ -31,6 +31,8 @@ from aiogram.filters import Command, CommandObject, CommandStart
 from aiogram.types import (BotCommand, BotCommandScopeChat, BufferedInputFile, CallbackQuery, InlineKeyboardButton,
                            InlineKeyboardMarkup, InputMediaDocument, KeyboardButton, Message, ReplyKeyboardMarkup)
 
+import kalit
+
 log = logging.getLogger("pullik")
 
 BAZA = "pullik_baza.json"
@@ -38,7 +40,8 @@ ORDER_TTL = 24 * 3600
 REGEN_MAX = 3
 UZT = timezone(timedelta(hours=5))
 FEATURES = [("hikoya", "🎬 Hikoya-video"), ("oddiy", "🎵 Oddiy video"), ("ovoz", "🗣 Gemini ovozi"),
-            ("v916", "📐 9:16 (Reels)"), ("musiqa", "🎶 O‘z musiqasini qo‘yish"), ("qoshiq", "🎼 Sizning qo‘shiqlaringiz")]
+            ("v916", "📐 9:16 (Reels)"), ("musiqa", "🎶 O‘z musiqasini qo‘yish"), ("qoshiq", "🎼 Sizning qo‘shiqlaringiz"),
+            ("kalit", "🔑 O‘z Gemini kalitini ulash")]
 BUTTONS = {"gtts": "ovoz", "regen": "hikoya", "plain": "oddiy", "pnext": "oddiy", "want_plain": "oddiy", "v916": "v916",
            "v916:p": "v916", "mown": "musiqa", "mown:p": "musiqa", "as_video": "musiqa"}
 CLOSED_CB = ("up4k", "gt_", "db_", "mg_", "tts", "voice:")           # mijozga hech qachon ochilmaydi
@@ -56,6 +59,8 @@ FROZEN = False
 VER = SAVED = 0
 SAVE_LOCK, LOAD_LOCK = asyncio.Lock(), asyncio.Lock()
 WAIT: dict[int, tuple] = {}     # admin → keyingi xabari nima uchun: ("reklama",) | ("xat", id) | ("tiklash",)
+KWAIT: dict[int, float] = {}    # mijoz → /kalit bosilgan vaqt (keyingi xabari — kalit)
+KEY_WAIT = 20 * 60
 WORKING: dict[int, float] = {}  # hozir kinosi tahlil qilinayotgan mijozlar
 _TASKS: set = set()
 _alert_t: dict[str, float] = {}
@@ -501,7 +506,11 @@ class Gate(BaseMiddleware):
             f = BUTTONS.get(d) or BUTTONS.get(d.split(":")[0])
             if (d.startswith(CLOSED_CB) and d not in BUTTONS) or (f and not on(tg.id, f)):
                 return await say("Bu funksiya hozir o‘chirilgan.")
-        return await handler(event, data)
+        token = kalit.enter(tg.id, _u(tg.id).get("g"), on(tg.id, "kalit"))
+        try:
+            return await handler(event, data)
+        finally:
+            kalit.leave(token)
 
 
 # ---------------------------------------------------------------- mijoz
@@ -531,8 +540,12 @@ async def c_make(m: Message):
 async def c_me(m: Message):
     u = _u(m.from_user.id)
     band = "\n⏳ Tayyorlanayotgan video uchun band: 1" if str(m.from_user.id) in S["band"] else ""
-    await m.answer(f"👤 <b>Hisobingiz</b>\n\n💰 Jeton: <b>{u['j']}</b>{band}\n🎬 Yasalgan videolar: {u.get('ish', 0)}\n"
-                   f"ID: <code>{m.from_user.id}</code>", reply_markup=kb([("💳 Jeton olish", "p_buy")]))
+    key = ("" if not on(m.from_user.id, "kalit") else
+           "\n🔑 Gemini: " + ("o‘z kalitingiz ulangan ✅" if kalit.own() else "botning umumiy kaliti"))
+    await m.answer(f"👤 <b>Hisobingiz</b>\n\n💰 Jeton: <b>{u['j']}</b>{band}\n🎬 Yasalgan videolar: {u.get('ish', 0)}{key}\n"
+                   f"ID: <code>{m.from_user.id}</code>",
+                   reply_markup=kb([("💳 Jeton olish", "p_buy")],
+                                   [("🔑 Gemini kaliti", "p_key")] if on(m.from_user.id, "kalit") else []))
 
 
 async def c_help(m: Message):
@@ -542,7 +555,9 @@ async def c_help(m: Message):
                    "💰 <b>Jeton qoidasi</b>\n• 1 jeton = 1 ta tayyor video.\n• 9:16 varianti va qo‘shiqni almashtirish "
                    "bepul, yangi sahna yoki yangi ovoz bilan video — yana 1 jeton.\n• Xato chiqib video bo‘lmasa, jeton "
                    "qaytadi.\n• Kino tahlil qilib bo‘lingandan keyin o‘zingiz bekor qilsangiz, jeton qaytmaydi."
-                   f"{voice}\n• /bekor: ishni to‘xtatish.\n\n⚠️ Faqat foydalanishga huquqingiz bor videolarni yuboring."
+                   + voice + ("\n• /kalit: o‘zingizning bepul Gemini kalitingizni ulash. Botning kunlik limiti tugasa ham "
+                              "ishlayverasiz." if S["cfg"]["f"]["kalit"] else "") +
+                   "\n• /bekor: ishni to‘xtatish.\n\n⚠️ Faqat foydalanishga huquqingiz bor videolarni yuboring."
                    + contact())
 
 
@@ -572,6 +587,101 @@ async def on_diktor(c: CallbackQuery):
         await c.message.edit_reply_markup(reply_markup=diktor_kb(st))
     except TelegramAPIError:
         pass
+
+
+# ---------------------------------------------------------------- mijozning o'z Gemini kaliti
+
+KEY_HELP = ("🔑 <b>O‘z Gemini kalitingizni ulash</b>\n\nUlasangiz, videolaringiz o‘zingizning bepul limitingizdan "
+            "yasaladi: botning umumiy limiti tugasa ham kutmaysiz. Narx o‘zgarmaydi: 1 video = 1 jeton.\n\n"
+            "1. Brauzerda <b>aistudio.google.com/apikey</b> ni oching va Google hisobingiz bilan kiring.\n"
+            "2. «Create API key» ni bosing va kalitni nusxalang.\n"
+            "3. Kalitni shu yerga yuboring.\n\n"
+            "🔒 Kalit yozilgan xabaringizni darrov o‘chiraman, kalit bazada shifrlangan holda turadi va faqat sizning "
+            "videolaringiz uchun ishlatiladi. Istagan paytda olib tashlaysiz.\n\nBekor qilish: /bekor")
+
+
+async def _key_menu(uid):
+    if not on(uid, "kalit"):
+        return await tell(uid, "Bu funksiya hozir o‘chirilgan.")
+    if kalit.own():
+        KWAIT.pop(uid, None)
+        return await tell(uid, "🔑 O‘z Gemini kalitingiz ulangan ✅\nVideolaringiz shu kalitning limitidan yasaladi.",
+                          reply_markup=kb([("🔁 Boshqa kalit ulash", "p_knew")], [("🗑 Kalitni olib tashlash", "p_kdel")]))
+    KWAIT[uid] = time.time()
+    await tell(uid, KEY_HELP, disable_web_page_preview=True)
+
+
+async def c_key(m: Message, command: CommandObject):
+    if (command.args or "").strip() and on(m.from_user.id, "kalit"):
+        return await _key_take(m, command.args.strip())
+    await _key_menu(m.from_user.id)
+
+
+async def on_key_cb(c: CallbackQuery):
+    uid = c.from_user.id
+    await c.answer()
+    if c.data == "p_key":
+        return await _key_menu(uid)
+    if c.data == "p_knew":
+        if on(uid, "kalit"):
+            KWAIT[uid] = time.time()
+            await tell(uid, KEY_HELP, disable_web_page_preview=True)
+        return
+    await _key_del(uid)
+
+
+async def _key_del(uid):
+    KWAIT.pop(uid, None)
+    had = _u(uid).pop("g", None)
+    if had:
+        await commit()
+    await tell(uid, "🗑 Kalitingiz olib tashlandi. Endi botning umumiy kaliti ishlatiladi." if had else
+               "Sizda ulangan kalit yo‘q. Ulash: /kalit")
+
+
+async def c_key_del(m: Message):
+    await _key_del(m.from_user.id)
+
+
+async def c_key_cancel(m: Message):
+    """/bekor: faqat kalit kutish to'xtaydi — ketayotgan kino ishi (va jetoni) yo'qolmasin."""
+    KWAIT.pop(m.from_user.id, None)
+    await m.answer("❌ Kalit ulash bekor qilindi.")
+
+
+def is_key_msg(m: Message):
+    """/kalit dan keyingi xabar yoki o'zi yuborilgan aniq Gemini kaliti."""
+    t = (m.text or "").strip()
+    if not t or t.startswith("/") or t in (B_MAKE, B_BUY, B_ME, B_HELP) or not on(m.from_user.id, "kalit"):
+        return False
+    return time.time() - KWAIT.get(m.from_user.id, 0) < KEY_WAIT or bool(kalit.SURE.fullmatch(t))
+
+
+async def on_key_msg(m: Message):
+    await _key_take(m, m.text.strip())
+
+
+async def _key_take(m: Message, text):
+    uid = m.from_user.id
+    key = re.sub(r"\s+", "", text).strip("\"'`«»")
+    if not kalit.SHAPE.fullmatch(key):
+        return await m.answer("Bu Gemini kalitiga o‘xshamaydi. Kalit odatda <code>AIza</code> yoki <code>AQ.</code> bilan "
+                              "boshlanadi. To‘liq nusxalab yuboring yoki /bekor bosing.")
+    try:
+        await m.delete()
+        note = "\n\n🔒 Kalit yozilgan xabaringiz o‘chirildi."
+    except TelegramAPIError:
+        note = "\n\n⚠️ Kalit yozilgan xabaringizni o‘zingiz o‘chirib tashlang."
+    res = await kalit.check(D.http(), key)
+    if res != "ok":
+        KWAIT[uid] = time.time()
+        return await tell(uid, ("❌ Google bu kalitni qabul qilmadi. To‘liq nusxalanganini tekshirib, qaytadan yuboring."
+                                if res == "xato" else "⚠️ Google hozir javob bermadi. Birozdan keyin qayta yuboring.") + note)
+    KWAIT.pop(uid, None)
+    _u(uid)["g"] = kalit.seal(key)
+    await commit()
+    await tell(uid, "✅ Gemini kalitingiz ulandi. Keyingi videolaringiz shu kalit bilan yasaladi.\nOlib tashlash: "
+                    "/kalit_ochir" + note)
 
 
 # ---------------------------------------------------------------- to'lov
@@ -767,7 +877,8 @@ def report():
     return ("📊 <b>Hisobot</b>\n\n💵 <b>Sotuv</b>\n" + "\n".join([
         line("Bugun", day.timestamp()), line("Shu oy", day.replace(day=1).timestamp()), line("Jami", 0)]) +
         f"\n\n👥 <b>Odamlar</b>\nJami: {len(us)}\nOxirgi 24 soatda kirgan: {act[0]}\nOxirgi 7 kunda: {act[1]}\n"
-        f"Botni bloklagan: {sum(bool(u.get('ketdi')) for u in us)}\n\n🎬 Yasalgan videolar: "
+        f"Botni bloklagan: {sum(bool(u.get('ketdi')) for u in us)}\n"
+        f"🔑 O‘z Gemini kaliti bilan: {sum(bool(u.get('g')) for u in us)}\n\n🎬 Yasalgan videolar: "
         f"{sum(u.get('ish', 0) for u in us)}\n💰 Odamlardagi jeton: {sum(u['j'] for u in us)}")
 
 
@@ -796,7 +907,7 @@ def user_card(k, p):
     return (f"👤 {who(k)}\n\n💰 Jeton: <b>{u['j']}</b>\n🎬 Yasalgan videolar: {u.get('ish', 0)}\n"
             f"💵 To‘lagan: {som(sum(o['s'] for o in paid))} ({len(paid)} marta)\n"
             f"📅 Kelgan: {datetime.fromtimestamp(u['t'], UZT):%d.%m.%Y}\n🕐 Oxirgi marta: {ago(u.get('k'))}"
-            f"{now}" + ("\n🚫 <b>Bloklangan</b>" if u.get("blok") else ""),
+            f"{now}" + ("\n🔑 O‘z Gemini kalitini ulagan" if u.get("g") else "") + ("\n🚫 <b>Bloklangan</b>" if u.get("blok") else ""),
             kb([("+1 jeton", f"p_g:{k}:{p}:1"), ("+5", f"p_g:{k}:{p}:5"), ("−1", f"p_g:{k}:{p}:-1")],
                [("✅ Blokdan chiqarish" if u.get("blok") else "🚫 Bloklash", f"p_b:{k}:{p}"), ("✉️ Xabar yozish", f"p_x:{k}")],
                [("⬅️ Ro‘yxat", f"p_us:{p}")]))
@@ -895,6 +1006,7 @@ async def on_admin_cb(c: CallbackQuery):
 
 FUNC_TEXT = ("⚙️ <b>Boshqalar uchun funksiyalar</b>\n\nBosib yoqing yoki o‘chiring. Sizda hammasi doim ishlaydi.\n"
              "«Sizning qo‘shiqlaringiz»: qo‘shig‘i yo‘q odamning videosiga sizning ro‘yxatingizdan qo‘yiladi.\n"
+             "«O‘z Gemini kalitini ulash»: odam /kalit bilan o‘z kalitini ulasa, sizning Gemini limitingiz ketmaydi.\n"
              "4K, manga, dublaj va /ovozla boshqalarga yopiq.")
 
 
@@ -1069,6 +1181,7 @@ def customer_commands():
     return [BotCommand(command="start", description="Boshlash"), BotCommand(command="hisob", description="Jetonlarim"),
             BotCommand(command="jeton_olish", description="Jeton sotib olish"),
             BotCommand(command="diktor", description="Diktor ovozini tanlash"),
+            BotCommand(command="kalit", description="O‘z Gemini kalitini ulash"),
             BotCommand(command="uzunlik", description="Video uzunligi (1–2 daqiqa)"),
             BotCommand(command="yordam", description="Yordam"),
             BotCommand(command="bekor", description="Joriy ishni to‘xtatish")]
@@ -1095,6 +1208,7 @@ def setup(**deps):
     dp = D.dp
     if not OWNER:
         return log.warning("pullik: OWNER_IDS yo'q — jeton tizimi o'chiq")
+    kalit.setup(D.token)
     dp.message.outer_middleware(Gate())
     dp.callback_query.outer_middleware(Gate())
 
@@ -1109,6 +1223,9 @@ def setup(**deps):
 
     async def receipt(m):
         return is_receipt(m)
+
+    async def key_msg(m):
+        return is_key_msg(m)
 
     dp.message.register(on_admin_wait, waiting)
     dp.message.register(a_restore, Command("tiklash"), F.from_user.id == OWNER)
@@ -1130,6 +1247,11 @@ def setup(**deps):
     dp.message.register(c_help, F.text == B_HELP, client)
     dp.message.register(c_help, Command("yordam"), client)
     dp.message.register(c_diktor, Command("diktor"), client)
+    dp.message.register(c_key, Command("kalit"), client)
+    dp.message.register(c_key_del, Command("kalit_ochir"), client)
+    dp.message.register(c_key_cancel, Command("bekor"), client, F.from_user.id.func(lambda i: time.time() - KWAIT.get(i, 0) < KEY_WAIT))
+    dp.message.register(on_key_msg, F.text, client, key_msg)
+    dp.callback_query.register(on_key_cb, F.data.in_({"p_key", "p_knew", "p_kdel"}), client)
     dp.message.register(on_receipt, F.photo | F.document, receipt, client)
     dp.message.register(on_photo, F.photo, client)
     dp.callback_query.register(on_diktor, F.data.regexp(r"^p_[vs]:"), client)

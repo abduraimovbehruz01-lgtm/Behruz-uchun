@@ -22,6 +22,7 @@ from datetime import datetime, timedelta, timezone
 
 import aiohttp
 
+import kalit
 import video
 
 log = logging.getLogger("ovoz")
@@ -173,6 +174,9 @@ def friendly(e):
     """Xatoni oddiy tilda tushuntiradi."""
     s = str(e).lower()
     if isinstance(e, TTSError):
+        text = kalit.explain(e.per_day, kalit.is_bad_key(e), reset_info()[1])
+        if text:
+            return text
         if e.per_day:
             _, hhmm = reset_info()
             q = f" (har model uchun kuniga {e.quota} ta so‘rov)" if e.quota else ""
@@ -469,14 +473,15 @@ def split_chunks(text, size=None):
 # ---------------------------------------------------------------- Gemini so'rovi
 
 def _order():
-    now = time.time()
-    models = [m for m in MODELS if DEAD.get(m, 0) <= now]
+    now, own = time.time(), kalit.own()
+    dead, good = (own.tts_dead, own.tts_good) if own else (DEAD, _last_good)
+    models = [m for m in MODELS if dead.get(m, 0) <= now]
     if AVAILABLE:
         known = [m for m in models if m in AVAILABLE]
         models = known + [m for m in models if m not in AVAILABLE]
-    if _last_good in models:
-        models.remove(_last_good)
-        models.insert(0, _last_good)
+    if good in models:
+        models.remove(good)
+        models.insert(0, good)
     return models
 
 
@@ -529,6 +534,8 @@ async def synth(session, key, text, voice, style="", notify=None):
     """Bitta bo'lakni o'qitadi: modellarni navbat bilan sinaydi, band bo'lsa — kutib yana urinadi.
     Qaytaradi ([(audio baytlari, mime)], model)."""
     global _last_good
+    own = kalit.own()                  # mijoz o'z kalitini ulagan bo'lsa — o'shaniki
+    key, dead = (own.key, own.tts_dead) if own else (key, DEAD)
     waited, rnd = 0.0, 0
     while True:
         busy, day, quota, retry_after, first_err = False, 0, None, None, None
@@ -541,18 +548,21 @@ async def synth(session, key, text, voice, style="", notify=None):
             t0 = time.time()
             try:
                 out = await _request(session, key, model, text, voice, style)
-                _last_good = model
+                if own:
+                    own.tts_good = model
+                else:
+                    _last_good = model
                 log.info("tts ok: %s, %s, %d belgi, %.0fs", model, voice, len(text), time.time() - t0)
                 return out, model
             except TTSError as e:
                 log.warning("tts %s xato: %s %s", model, e.status, str(e)[:200])
-                if e.status in (401, 403):
+                if e.status in (401, 403) or kalit.is_bad_key(e):
                     raise
                 if e.status == 404:
-                    DEAD[model] = time.time() + 6 * 3600
+                    dead[model] = time.time() + 6 * 3600
                     first_err = first_err or e
                 elif e.status == 429 and e.per_day:
-                    DEAD[model] = time.time() + reset_info()[0] + 120
+                    dead[model] = time.time() + reset_info()[0] + 120
                     day += 1
                     quota = quota or e.quota
                 elif e.retryable:

@@ -9,6 +9,8 @@ import time
 
 import aiohttp
 
+import kalit
+
 import syujet
 
 log = logging.getLogger("gemini")
@@ -437,15 +439,19 @@ class Gemini:
         self.last_good = None
         self.dead = {}
 
+    def _st(self):
+        """Joriy mijozning o'z kaliti holati, bo'lmasa — serverning kaliti (self)."""
+        return kalit.own() or self
+
     def _headers(self):
-        return {"x-goog-api-key": self.key}
+        return {"x-goog-api-key": self._st().key}
 
     def _order(self):
-        now = time.time()
-        order = [m for m in self.models if self.dead.get(m, 0) <= now] or list(self.models)
-        if self.last_good in order:
-            order.remove(self.last_good)
-            order.insert(0, self.last_good)
+        now, st = time.time(), self._st()
+        order = [m for m in self.models if st.dead.get(m, 0) <= now] or list(self.models)
+        if st.last_good in order:
+            order.remove(st.last_good)
+            order.insert(0, st.last_good)
         return order
 
     async def upload(self, session, path, mime="audio/mpeg"):
@@ -571,19 +577,19 @@ class Gemini:
             t0 = time.time()
             try:
                 data = _parse_json(await self._call(session, model, parts, schema, temperature, timeout))
-                self.last_good = model
+                self._st().last_good = model
                 log.info("gemini ok: %s %.0fs", model, time.time() - t0)
                 return data
             except GeminiError as e:
                 log.warning("gemini %s xato: %s %s", model, e.status, str(e)[:200])
                 errors.append(f"{model}: {e.status} {str(e)[:120]}")
-                if e.status in (401, 403) and "PERMISSION" not in str(e).upper():
+                if kalit.is_bad_key(e) or e.status in (401, 403) and "PERMISSION" not in str(e).upper():
                     hard += 1
                     break  # kalit noto'g'ri — boshqa modelni sinash befoyda
                 if e.status == 404:
-                    self.dead[model] = time.time() + 6 * 3600
+                    self._st().dead[model] = time.time() + 6 * 3600
                 if e.status == 429 and e.per_day:
-                    self.dead[model] = time.time() + 3600  # bu modelning kunlik limiti tugagan — bir soat tegmaymiz
+                    self._st().dead[model] = time.time() + 3600  # bu modelning kunlik limiti tugagan — bir soat tegmaymiz
                     day += 1
                 elif e.status in (429, 500, 502, 503, 504):
                     tried_busy.add(model)
@@ -701,7 +707,7 @@ class Gemini:
         log.info("reja: %s", re.sub(r"\s+", " ", plan_text(plan))[:1500])
         text = _sentences(await ask(story_prompt(plan, lo, hi), STORY_SCHEMA, 0.9, prefer_strong=True))
 
-        model = self.last_good or ""
+        model = self._st().last_good or ""
 
         def miss(x):
             w = count_words(x)

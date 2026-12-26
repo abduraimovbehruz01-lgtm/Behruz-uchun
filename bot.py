@@ -28,6 +28,7 @@ from aiogram.webhook.aiohttp_server import SimpleRequestHandler, setup_applicati
 import dublaj
 import eleven
 import gemini
+import kalit
 import kodyozuv
 import mangabot
 import music
@@ -330,6 +331,9 @@ def short_err(e):
 def gemini_err(e):
     """Gemini xatosini tushunarli qilib aytadi."""
     if isinstance(e, gemini.GeminiError):
+        text = kalit.explain(e.per_day, kalit.is_bad_key(e), ovoz.reset_info()[1])
+        if text:
+            return text
         if e.per_day:
             return ("Gemini’ning bugungi bepul limiti tugadi. U Toshkent vaqti bilan tushga yaqin (12:00–13:00) "
                     "yangilanadi.")
@@ -1636,7 +1640,7 @@ def music_label(mus):
 def start_retag(chat_id, lib):
     """Janri aniqlanmagan qo'shiqlar bo'lsa — ularni fonda tahlil qildiradi (keyingi videolar uchun)."""
     if GEMINI_API_KEY and music.untagged(lib):
-        asyncio.create_task(music.retag(bot, BIG, gem, HTTP, lib, chat_id, MUSIC_DIR, MUSIC_SEM))
+        kalit.server_task(music.retag(bot, BIG, gem, HTTP, lib, chat_id, MUSIC_DIR, MUSIC_SEM))
 
 
 async def job_genre(job):
@@ -1950,7 +1954,7 @@ async def gemini_tts_job(job):
     except ovoz.TTSError as e:
         job.busy = None
         pullik.failed(job)
-        if e.per_day and not owner_only(job.uid):
+        if e.per_day and not owner_only(job.uid) and not kalit.own():
             await pullik.alert("tts", "⚠️ Gemini ovozining kunlik limiti tugadi, mijozlarga diktor ovozi berilmayapti.")
         log.warning("gemini ovoz xato: %s %s", e.status, e)
         await st.set(f"❌ Gemini ovoz: {esc(ovoz.friendly(e))}\n\n🎙 O‘zingiz o‘qib ovozli xabar yuborsangiz ham "
@@ -2105,7 +2109,7 @@ async def ask_audio(job, a, m, voice_ok):
 
 # Boshqalarga pullik ochish (jeton, chek, admin panel): handlerlari hammasidan oldin
 pullik.setup(bot=bot, dp=dp, owners=OWNER_IDS, main_owner=MAIN_OWNER, music=music, work_dir=WORK_DIR, jobs=JOBS,
-             http=lambda: HTTP, public_url=PUBLIC_URL, ovoz=ovoz, ovozbot=ovozbot)
+             http=lambda: HTTP, public_url=PUBLIC_URL, ovoz=ovoz, ovozbot=ovozbot, token=BOT_TOKEN)
 
 # O'zbekcha dublaj (/dublaj): handlerlari pullik'dan keyin birinchi, faqat /dublaj bosilgan yoki videoga «dublaj» yozilgan bo'lsa ishlaydi
 dublaj.setup(bot=bot, dp=dp, allowed=owner_only, gemini_err=gemini_err, work_dir=WORK_DIR, max_bytes=MAX_BYTES, gem=gem,

@@ -26,6 +26,7 @@ Kod: `pullik.py`. Standart holatda bot shaxsiy: `/admin` → «🔓 Boshqalarga 
 - 1 jeton = 1 tayyor video. Jeton kino yuborilganda band qilinadi, video yetib borganda sarflanadi, xatoda qaytadi. 9:16 va qo‘shiq almashtirish bepul.
 - To‘lov: mijoz kartaga o‘tkazib chek yuboradi, admin «✅ Tasdiqlash» ni bosadi. Har ochiq buyurtmaning summasi boshqacha, takror yuborilgan chek belgilanadi.
 - Panel: foydalanuvchilar, hisobot, cheklar, reklama, funksiyalar, bir vaqtdagi kinolar soni. Buyruqlar: `/karta`, `/narx`, `/sinov`, `/aloqa`, `/jeton`, `/admin_qosh`, `/admin_olish`, `/tiklash`.
+- Mijoz `/kalit` bilan o‘z Gemini kalitini ulashi mumkin (`kalit.py`): uning tahlili, matni va ovozi o‘z limitidan ketadi, jeton narxi o‘zgarmaydi. Kalit bazada shifrlangan (shifr `BOT_TOKEN` dan; token almashsa kalitlar qayta ulanadi). `/kalit_ochir` olib tashlaydi, egasi panelda o‘chirib qo‘yishi mumkin.
 - Baza egasining chatidagi «pullik_baza.json» xabarida, har kuni «zaxira_….json» nusxasi keladi.
 
 ## Matnni ovozga aylantirish (`/ovozla`)
