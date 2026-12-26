@@ -4,9 +4,9 @@
   admin panelda yoqib-o'chirsa bo'ladi). 4K, manga, dublaj, /ovozla — faqat egasiga.
 - Standart: YOPIQ. Egasi /admin da «🔓 Boshqalarga ochish» ni bosmaguncha bot avvalgidek shaxsiy.
 - To'lov qo'lda: mijoz kartaga o'tkazib chek yuboradi, chek adminga boradi, admin tasdiqlagach jeton tushadi.
-- 1 jeton = 1 tayyor video. Kino yuborilganda jeton «band» qilinadi (S["band"]) va video YETIB BORGANDA sarflanadi.
+- Narx: botning Gemini kaliti bilan 1 video = 2 jeton, mijoz o'z kalitini ulagan bo'lsa — 1 jeton. Kino yuborilganda jeton «band» qilinadi (S["band"]) va video YETIB BORGANDA sarflanadi.
   Xato bo'lsa, tahlildan oldin bekor qilinsa yoki server o'chsa — qaytadi. O'sha videoning 9:16 yoki boshqa qo'shiqli
-  varianti bepul; yangi sahna yoki yangi ovozli video — yana 1 jeton.
+  varianti bepul; yangi sahna yoki yangi ovozli video — yana shu narx.
 
 Baza bitta JSON bo'lib egasining chatida «pullik_baza.json» xabarida turadi (serverning diski o'chib ketadi). Xabar
 raqami qo'shiqlar ro'yxatida (lib["pullik_msg"]). Xabar yo'qolsa bo'sh baza O'ZI ochilmaydi — /tiklash so'raladi.
@@ -38,6 +38,7 @@ log = logging.getLogger("pullik")
 BAZA = "pullik_baza.json"
 ORDER_TTL = 24 * 3600
 REGEN_MAX = 3
+NARX_BOT, NARX_OZ = 2, 1         # 1 video narxi (jeton): botning Gemini kaliti bilan / mijozning o'z kaliti bilan
 UZT = timezone(timedelta(hours=5))
 FEATURES = [("hikoya", "🎬 Hikoya-video"), ("oddiy", "🎵 Oddiy video"), ("ovoz", "🗣 Gemini ovozi"),
             ("v916", "📐 9:16 (Reels)"), ("musiqa", "🎶 O‘z musiqasini qo‘yish"), ("qoshiq", "🎼 Sizning qo‘shiqlaringiz"),
@@ -124,38 +125,66 @@ def _u(uid):
     return S["users"].get(str(uid))
 
 
+def price(uid):
+    """Shu mijozga 1 video necha jeton (o'z kaliti ulangan va ochiladigan bo'lsa — arzoni)."""
+    return NARX_OZ if on(uid, "kalit") and kalit.unseal(_u(uid).get("g")) else NARX_BOT
+
+
+def _held(uid):
+    """Band jetonlar soni (eski yozuvda faqat vaqt turadi — u 1 jeton)."""
+    v = S["band"].get(str(uid))
+    return 0 if v is None else v[1] if isinstance(v, list) else 1
+
+
+def rule(uid):
+    """Narx qoidasi, mijozning holatiga qarab."""
+    if not on(uid, "kalit"):
+        return f"1 ta tayyor video = {NARX_BOT} jeton"
+    if price(uid) == NARX_OZ:
+        return f"1 ta tayyor video = {NARX_OZ} jeton (o‘z Gemini kalitingiz bilan)"
+    return f"1 ta tayyor video = {NARX_BOT} jeton. O‘z Gemini kalitingizni ulasangiz, {NARX_OZ} jeton: /kalit"
+
+
+def _short_kb(uid):
+    key = [("🔑 O‘z kalitimni ulash", "p_key")] if on(uid, "kalit") and price(uid) != NARX_OZ else []
+    return kb([("💳 Jeton olish", "p_buy")], key)
+
+
 async def kino_ok(uid, old=None):
     """Yangi kino qabul qilishdan oldin: jeton yetadimi (eski kinoning qaytadigan jetoni bilan)."""
     if owner(uid):
         return True
     u = _u(uid)
-    if u["j"] + (1 if str(uid) in S["band"] and _refundable(old) else 0) >= 1:
+    if u["j"] + (_held(uid) if _refundable(old) else 0) >= price(uid):
         return True
-    await tell(uid, "💰 Jetoningiz tugagan. 1 jeton = 1 ta tayyor video.", reply_markup=kb([("💳 Jeton olish", "p_buy")]))
+    await tell(uid, f"💰 Jetoningiz yetmaydi, sizda: <b>{u['j']}</b>.\n{rule(uid)}", reply_markup=_short_kb(uid))
     return False
 
 
 def _hold(uid):
-    """1 jetonni band qiladi. True — band (yoki oldindan band)."""
-    k = str(uid)
-    if k in S["band"]:
+    """Video narxini band qiladi. True — band. Oldindan kami band bo'lsa (kalit olib tashlangan) — farqi qo'shiladi."""
+    k, have = str(uid), _held(uid)
+    need = price(uid) - have
+    if need <= 0:
         return True
-    if S["users"][k]["j"] < 1:
+    if S["users"][k]["j"] < need:
         return False
-    S["users"][k]["j"] -= 1
-    S["band"][k] = int(time.time())
+    S["users"][k]["j"] -= need
+    S["band"][k] = [int(time.time()), have + need]
     changed()
     _bg(save())
     return True
 
 
 def _release(uid):
-    if S["band"].pop(str(uid), None) is not None:
-        S["users"][str(uid)]["j"] += 1
+    """Band jetonlarni qaytaradi. Natija — nechta qaytdi."""
+    n = _held(uid)
+    if n:
+        S["band"].pop(str(uid))
+        S["users"][str(uid)]["j"] += n
         changed()
         _bg(save())
-        return True
-    return False
+    return n
 
 
 def _refundable(job):
@@ -171,8 +200,9 @@ def kino_take(job):
 
 
 def dropped(job):
-    if not owner(job.uid) and S and _refundable(job) and _release(job.uid):
-        _bg(tell(job.uid, f"💰 1 jeton qaytarildi. Sizda: <b>{_u(job.uid)['j']}</b>"))
+    n = _release(job.uid) if not owner(job.uid) and S and _refundable(job) else 0
+    if n:
+        _bg(tell(job.uid, f"💰 {n} jeton qaytarildi. Sizda: <b>{_u(job.uid)['j']}</b>"))
 
 
 def failed(job):
@@ -184,8 +214,8 @@ async def video_start(job):
     if owner(job.uid) or _hold(job.uid):
         job.p_fail = False
         return True
-    await tell(job.uid, "💰 Yangi video uchun 1 jeton kerak, sizda qolmagan. Tayyor videoning 9:16 yoki boshqa qo‘shiqli "
-                        "varianti bepul.", reply_markup=kb([("💳 Jeton olish", "p_buy")]))
+    await tell(job.uid, f"💰 Yangi video uchun jetoningiz yetmaydi, sizda: <b>{_u(job.uid)['j']}</b>.\n{rule(job.uid)}\n\n"
+                        "Tayyor videoning 9:16 yoki boshqa qo‘shiqli varianti bepul.", reply_markup=_short_kb(job.uid))
     return False
 
 
@@ -194,12 +224,14 @@ def video_done(job):
     if owner(job.uid) or not S:
         return
     job.p_done, job.p_fail = True, False
-    if S["band"].pop(str(job.uid), None) is not None:
+    n = _held(job.uid)
+    if n:
+        S["band"].pop(str(job.uid))
         u = _u(job.uid)
         u["ish"] = u.get("ish", 0) + 1
         changed()
         _bg(save())
-        _bg(tell(job.uid, f"💰 1 jeton sarflandi, qoldi: <b>{u['j']}</b>"))
+        _bg(tell(job.uid, f"💰 {n} jeton sarflandi, qoldi: <b>{u['j']}</b>"))
 
 
 async def regen_ok(job):
@@ -324,17 +356,17 @@ async def load():
 
 async def _activate(db, mid):
     global S, MSG, LOST
-    back = [int(k) for k in db["band"] if k in db["users"]]
-    for k in back:
-        db["users"][str(k)]["j"] += 1
+    back = {int(k): v[1] if isinstance(v, list) else 1 for k, v in db["band"].items() if k in db["users"]}
+    for k, n in back.items():
+        db["users"][str(k)]["j"] += n
     db["band"] = {}
     S, MSG, LOST = db, mid, False
     if back or not mid:
         changed()
     if back:
         await save()
-        for uid in back:
-            await tell(uid, "⚠️ Server qayta ishga tushdi, videongiz to‘xtab qoldi. <b>1 jeton qaytarildi</b>, kinoni "
+        for uid, n in back.items():
+            await tell(uid, f"⚠️ Server qayta ishga tushdi, videongiz to‘xtab qoldi. <b>{n} jeton qaytarildi</b>, kinoni "
                             "qaytadan yuboring.")
     log.info("pullik: baza tayyor — %d mijoz, %d buyurtma", len(S["users"]), len(S["orders"]))
 
@@ -524,7 +556,7 @@ def welcome(uid):
     if f["oddiy"]:
         how.append("🎵 <b>Oddiy video</b>: eng qiziq sahnani qirqib, qo‘shiq qo‘yaman.")
     return ("👋 <b>Kinodan Instagram uchun qisqa video yasayman</b>\n\n" + "\n".join(how) +
-            f"\n\n💰 1 jeton = 1 ta tayyor video. Sizda: <b>{_u(uid)['j']}</b>\n\nBoshlash uchun kinoni fayl qilib "
+            f"\n\n💰 {rule(uid)}\nSizda: <b>{_u(uid)['j']}</b> jeton\n\nBoshlash uchun kinoni fayl qilib "
             "yuboring yoki kanaldan forward qiling 👇")
 
 
@@ -534,15 +566,15 @@ async def c_start(m: Message):
 
 async def c_make(m: Message):
     await m.answer(f"🎬 Kinoni fayl qilib yuboring yoki kanaldan forward qiling (2 GB gacha).\n"
-                   f"💰 Sizda <b>{_u(m.from_user.id)['j']}</b> jeton.")
+                   f"💰 Sizda <b>{_u(m.from_user.id)['j']}</b> jeton. {rule(m.from_user.id)}")
 
 
 async def c_me(m: Message):
     u = _u(m.from_user.id)
-    band = "\n⏳ Tayyorlanayotgan video uchun band: 1" if str(m.from_user.id) in S["band"] else ""
+    band = f"\n⏳ Tayyorlanayotgan video uchun band: {_held(m.from_user.id)}" if _held(m.from_user.id) else ""
     key = ("" if not on(m.from_user.id, "kalit") else
            "\n🔑 Gemini: " + ("o‘z kalitingiz ulangan ✅" if kalit.own() else "botning umumiy kaliti"))
-    await m.answer(f"👤 <b>Hisobingiz</b>\n\n💰 Jeton: <b>{u['j']}</b>{band}\n🎬 Yasalgan videolar: {u.get('ish', 0)}{key}\n"
+    await m.answer(f"👤 <b>Hisobingiz</b>\n\n💰 Jeton: <b>{u['j']}</b>{band}\n🎞 {rule(m.from_user.id)}\n🎬 Yasalgan videolar: {u.get('ish', 0)}{key}\n"
                    f"ID: <code>{m.from_user.id}</code>",
                    reply_markup=kb([("💳 Jeton olish", "p_buy")],
                                    [("🔑 Gemini kaliti", "p_key")] if on(m.from_user.id, "kalit") else []))
@@ -552,8 +584,8 @@ async def c_help(m: Message):
     voice = "\n• /diktor: Gemini diktorining ovozi va ohangini tanlash." if S["cfg"]["f"]["ovoz"] else ""
     await m.answer("❓ <b>Yordam</b>\n\n1. Kinoni yuboring, nomi va kodini yozing (kod kerak bo‘lmasa, «Kodsiz» tugmasi "
                    "chiqadi).\n2. Hikoya yoki oddiy videoni tanlang.\n3. Tayyor video va Instagram tavsifini olasiz.\n\n"
-                   "💰 <b>Jeton qoidasi</b>\n• 1 jeton = 1 ta tayyor video.\n• 9:16 varianti va qo‘shiqni almashtirish "
-                   "bepul, yangi sahna yoki yangi ovoz bilan video — yana 1 jeton.\n• Xato chiqib video bo‘lmasa, jeton "
+                   f"💰 <b>Jeton qoidasi</b>\n• {rule(m.from_user.id)}\n• 9:16 varianti va qo‘shiqni almashtirish "
+                   "bepul, yangi sahna yoki yangi ovoz bilan video — yana shu narx.\n• Xato chiqib video bo‘lmasa, jeton "
                    "qaytadi.\n• Kino tahlil qilib bo‘lingandan keyin o‘zingiz bekor qilsangiz, jeton qaytmaydi."
                    + voice + ("\n• /kalit: o‘zingizning bepul Gemini kalitingizni ulash. Botning kunlik limiti tugasa ham "
                               "ishlayverasiz." if S["cfg"]["f"]["kalit"] else "") +
@@ -592,7 +624,8 @@ async def on_diktor(c: CallbackQuery):
 # ---------------------------------------------------------------- mijozning o'z Gemini kaliti
 
 KEY_HELP = ("🔑 <b>O‘z Gemini kalitingizni ulash</b>\n\nUlasangiz, videolaringiz o‘zingizning bepul limitingizdan "
-            "yasaladi: botning umumiy limiti tugasa ham kutmaysiz. Narx o‘zgarmaydi: 1 video = 1 jeton.\n\n"
+            "yasaladi: botning umumiy limiti tugasa ham kutmaysiz. "
+            f"1 video {NARX_BOT} emas, {NARX_OZ} jeton bo‘ladi.\n\n"
             "1. Brauzerda <b>aistudio.google.com/apikey</b> ni oching va Google hisobingiz bilan kiring.\n"
             "2. «Create API key» ni bosing va kalitni nusxalang.\n"
             "3. Kalitni shu yerga yuboring.\n\n"
@@ -635,7 +668,8 @@ async def _key_del(uid):
     had = _u(uid).pop("g", None)
     if had:
         await commit()
-    await tell(uid, "🗑 Kalitingiz olib tashlandi. Endi botning umumiy kaliti ishlatiladi." if had else
+    await tell(uid, "🗑 Kalitingiz olib tashlandi. Endi botning umumiy kaliti ishlatiladi: "
+               f"1 video = {NARX_BOT} jeton." if had else
                "Sizda ulangan kalit yo‘q. Ulash: /kalit")
 
 
@@ -680,7 +714,8 @@ async def _key_take(m: Message, text):
     KWAIT.pop(uid, None)
     _u(uid)["g"] = kalit.seal(key)
     await commit()
-    await tell(uid, "✅ Gemini kalitingiz ulandi. Keyingi videolaringiz shu kalit bilan yasaladi.\nOlib tashlash: "
+    await tell(uid, "✅ Gemini kalitingiz ulandi. Keyingi videolaringiz shu kalit bilan yasaladi: "
+                    f"1 video = {NARX_OZ} jeton.\nOlib tashlash: "
                     "/kalit_ochir" + note)
 
 
@@ -700,7 +735,7 @@ async def show_packs(uid):
     k, o = my_order(uid)
     if o and o["h"] == "chek":
         return await tell(uid, f"⏳ #{k} buyurtma chekini admin tekshiryapti. Tasdiqlangach jeton tushadi." + contact())
-    await tell(uid, "💳 <b>Jeton paketlari</b>\n1 jeton = 1 ta tayyor video",
+    await tell(uid, f"💳 <b>Jeton paketlari</b>\n{rule(uid)}",
                reply_markup=kb(*[[(f"{n} jeton — {som(p)}", f"p_pk:{n}:{p}")] for n, p in cfg["paket"]]))
 
 

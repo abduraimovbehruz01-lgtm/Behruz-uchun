@@ -23,10 +23,10 @@ Buyruqlar: `/start`, `/dublaj`, `/ovozla`, `/bekor`, `/musiqa`, `/janr`, `/uzunl
 Kod: `pullik.py`. Standart holatda bot shaxsiy: `/admin` → «🔓 Boshqalarga ochish» bosilmaguncha hech narsa o‘zgarmaydi.
 
 - Boshqalar faqat kinodan video yasaydi: hikoya, oddiy video, Gemini ovozi, 9:16, o‘z musiqasi. Har birini panelda yoqib-o‘chirsa bo‘ladi. 4K, manga, dublaj, `/ovozla` — faqat egasiga (`OWNER_IDS`).
-- 1 jeton = 1 tayyor video. Jeton kino yuborilganda band qilinadi, video yetib borganda sarflanadi, xatoda qaytadi. 9:16 va qo‘shiq almashtirish bepul.
+- 1 tayyor video = 2 jeton (botning Gemini kaliti bilan) yoki 1 jeton (mijoz o‘z kalitini ulagan bo‘lsa); `pullik.py` → `NARX_BOT`, `NARX_OZ`. Jeton kino yuborilganda band qilinadi, video yetib borganda sarflanadi, xatoda qaytadi. 9:16 va qo‘shiq almashtirish bepul.
 - To‘lov: mijoz kartaga o‘tkazib chek yuboradi, admin «✅ Tasdiqlash» ni bosadi. Har ochiq buyurtmaning summasi boshqacha, takror yuborilgan chek belgilanadi.
 - Panel: foydalanuvchilar, hisobot, cheklar, reklama, funksiyalar, bir vaqtdagi kinolar soni. Buyruqlar: `/karta`, `/narx`, `/sinov`, `/aloqa`, `/jeton`, `/admin_qosh`, `/admin_olish`, `/tiklash`.
-- Mijoz `/kalit` bilan o‘z Gemini kalitini ulashi mumkin (`kalit.py`): uning tahlili, matni va ovozi o‘z limitidan ketadi, jeton narxi o‘zgarmaydi. Kalit bazada shifrlangan (shifr `BOT_TOKEN` dan; token almashsa kalitlar qayta ulanadi). `/kalit_ochir` olib tashlaydi, egasi panelda o‘chirib qo‘yishi mumkin.
+- Mijoz `/kalit` bilan o‘z Gemini kalitini ulashi mumkin (`kalit.py`): uning tahlili, matni va ovozi o‘z limitidan ketadi, video 1 jeton turadi. Kalit bazada shifrlangan (shifr `BOT_TOKEN` dan; token almashsa kalitlar qayta ulanadi). `/kalit_ochir` olib tashlaydi, egasi panelda o‘chirib qo‘yishi mumkin.
 - Baza egasining chatidagi «pullik_baza.json» xabarida, har kuni «zaxira_….json» nusxasi keladi.
 
 ## Matnni ovozga aylantirish (`/ovozla`)
