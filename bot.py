@@ -1545,7 +1545,8 @@ async def finish_plain(job, layout, st=None, caption=True):
             if not (p.get("square") and os.path.exists(p["square"])):
                 sq = os.path.join(job.dir, "oddiy_1x1.mp4")
                 src = (job.movie, p["scene"][0]) if getattr(job, "movie", None) and p.get("scene") else None
-                await video.plain_mux(p["concat"], p["bg"], p["total"], sq, music=mus, size=job.out_px, src=src)
+                await video.plain_mux(p["concat"], p["bg"], p["total"], sq, music=mus, size=job.out_px, src=src,
+                                      pitch=video.PLAIN_PITCH if p.get("ovoz", True) else 1.0)
                 p["square"], p["music_name"] = sq, music_label(mus)
                 p["music_miss"] = "" if mus else job.music_why
             out, w, h = p["square"], job.out_px, video.frame_h(job.out_px)
@@ -1564,6 +1565,8 @@ async def finish_plain(job, layout, st=None, caption=True):
             note += f"\n🎵 Qo‘shiq: {esc(p['music_name'])}"
         elif p.get("music_miss") and not job.no_music:
             note += f"\n🔇 Qo‘shiq qo‘shilmadi: {esc(p['music_miss'])}"
+        if video.PLAIN_PITCH != 1:
+            note += "\n🎙 Personajlar ovozi: " + ("o‘zgartirilgan" if p.get("ovoz", True) else "aslicha")
         note += "\n🎶 O‘z musiqangiz: pastdagi tugmani bosing yoki musiqani shu videoga reply qiling."
         other = ("📐 9:16 (Reels)", "v916:p") if layout == "square" else ("🖼 4:5 (lenta)", "v11:p")
         rows = [[other, ("🎞 Boshqa sahna", "pnext")]]
@@ -1572,6 +1575,8 @@ async def finish_plain(job, layout, st=None, caption=True):
         elif job.no_music or p.get("music_miss"):
             rows.append([("🎵 Qo‘shiq qo‘shish", "mback:p")])
         rows.append([("🎶 O‘z musiqamni qo‘yish", "mown:p")])
+        if video.PLAIN_PITCH != 1:
+            rows.append([("🎙 Asl ovoz" if p.get("ovoz", True) else "🎙 Ovozni o‘zgartirish", "pvoice")])
         if job.custom_music and job.custom_src and not job.no_music:
             rows.append([("💾 Bu musiqani ro‘yxatga saqlash", "msave")])
         if not job.script:
@@ -2937,6 +2942,21 @@ async def on_music_choice(c: CallbackQuery):
         job.task = asyncio.create_task(finish(job, job.layout))
 
 
+@dp.callback_query(F.data == "pvoice")
+async def on_plain_voice(c: CallbackQuery):
+    """«🎙 Asl ovoz» / «🎙 Ovozni o'zgartirish»: shu oddiy video ovozi almashtirilib qayta yuboriladi (sahna va qo'shiq
+    o'sha, tasvir qayta kodlanmaydi — tez)."""
+    await c.answer()
+    job = JOBS.get(c.from_user.id)
+    if not job or not allowed(c.from_user.id) or not plain_ready(job):
+        return await bot.send_message(c.from_user.id, "Bu ish eskirgan. Kinoni qaytadan yuboring 🎬")
+    if job.busy or (job.task and not job.task.done()):
+        return await bot.send_message(job.chat_id, "⏳ Hozir ishlayapman, biroz kuting…")
+    job.plain["ovoz"] = not job.plain.get("ovoz", True)
+    job.plain["square"] = None
+    job.task = asyncio.create_task(finish_plain(job, job.layout, caption=False))
+
+
 @dp.callback_query(F.data.in_({"mown", "mown:p"}))
 async def on_own_music(c: CallbackQuery):
     """«🎶 O'z musiqamni qo'yish»: keyingi yuborilgan audio (yoki qisqa video, ovozli xabar) shu videoga qo'yiladi."""
@@ -3222,7 +3242,7 @@ async def on_startup():
                 await video.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=f=440:r=44100",
                                  "-t", "3", m], timeout=60)
                 await video.plain_voice_mix(v, a, 0.5, os.path.join(d, "p.mp4"),
-                                            {"path": m, "start": 0.0, "rms": -20.0})
+                                            {"path": m, "start": 0.0, "rms": -20.0}, pitch=video.PLAIN_PITCH)
             log.info("ffmpeg sozlamalari tekshirildi ✅")
         except Exception as e:
             log.error("ffmpeg sozlamalarida xato: %r", e)

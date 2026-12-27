@@ -920,6 +920,9 @@ VOICE_CLEAR = os.environ.get("VOICE_CLEAR", "equalizer=f=3000:t=q:w=1:g=3,"
                              "acompressor=threshold=0.07:ratio=4:attack=5:release=180:makeup=6")
 # qo'shiqda gap chastotalari doimiy ozroq kesiladi: balandligi tushib-chiqmaydi, gap esa yopilmaydi
 MUSIC_ROOM = os.environ.get("MUSIC_ROOM", "equalizer=f=2200:t=q:w=0.7:g=-5")
+# Oddiy videoda personajlar ovozi o'zgartiriladi (2026-12-28, egasi yuborgan namuna): ohangi shuncha barobar baland, gapirish
+# tezligi o'zgarmaydi. Namuna bilan o'sha dublajning asli solishtirib o'lchangan: 1,18 (+2,9 yarim ton). O'chirish: PLAIN_PITCH=1
+PLAIN_PITCH = min(1.6, max(0.6, float(os.environ.get("PLAIN_PITCH", "1.18") or 1)))
 DIALOG_FILTER = os.environ.get("DIALOG_FILTER", "dialoguenhance=original=0:enhance=1:voice=8")
 DIALOG_FILTER = "" if DIALOG_FILTER.strip().lower() in ("", "0", "off", "yo'q") else DIALOG_FILTER
 STORY_BG = float(os.environ.get("STORY_BG", "0"))
@@ -1138,8 +1141,19 @@ def write_envelope(path, total, segs, inside, outside, pad=(0.15, 0.25), ramp=(0
     return path
 
 
-async def plain_voice_mix(video_path, movie_wav, total, out, music, target=TARGET_LUFS, src=None):
-    """Qo'shiq (doim bir xil, gap paytida PLAIN_DUCK_DB ga past) + faqat gap paytidagi personajlar ovozi."""
+def pitch_filter(ratio, total):
+    """Ovoz ohangini ratio barobar ko'taradi (yoki tushiradi), davomiyligi va lab harakatiga mosligi saqlanadi.
+    atempo ovozni ~16 ms erta chiqaradi (o'lchangan, uzun videoda ham o'zgarmaydi) — adelay shuni qoplaydi."""
+    if abs(ratio - 1.0) < 0.005:
+        return ""
+    sr = int(round(44100 * ratio))
+    return (f"aresample=44100,asetrate={sr},aresample=44100,atempo={44100 / sr:.7f},adelay=16:all=1,"
+            f"apad=whole_dur={total:.4f},atrim=0:{total:.4f},")
+
+
+async def plain_voice_mix(video_path, movie_wav, total, out, music, target=TARGET_LUFS, src=None, pitch=1.0):
+    """Qo'shiq (doim bir xil, gap paytida PLAIN_DUCK_DB ga past) + faqat gap paytidagi personajlar ovozi.
+    pitch — ovoz ohangi necha barobar ko'tariladi (1 — aslicha)."""
     voice, segs, vrms = await plain_voice(movie_wav, total, src)
     base = os.path.splitext(out)[0]
     gate = write_envelope(base + "_gate.wav", total, segs, 1.0, 0.0, pad=(0.15, 0.25), ramp=(0.08, 0.25), join=0.4)
@@ -1152,7 +1166,8 @@ async def plain_voice_mix(video_path, movie_wav, total, out, music, target=TARGE
         fade_out = max(0.0, total - 0.35)
         # kirishlar: [0] personajlar ovozi, [1] qo'shiq, [2] gap «darvozasi», [3] qo'shiq pasayishi
         fc = (
-            f"[0:a]aformat=sample_fmts=fltp:channel_layouts=mono,highpass=f=90,lowpass=f=8000,volume={vg:.1f}dB,{VOICE_CLEAR}[v0];"
+            f"[0:a]aformat=sample_fmts=fltp:channel_layouts=mono,highpass=f=90,lowpass=f=8000,{pitch_filter(pitch, total)}"
+            f"volume={vg:.1f}dB,{VOICE_CLEAR}[v0];"
             "[2:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=mono[g];"
             f"[v0][g]amultiply,pan=stereo|c0=c0|c1=c0,afade=t=in:st=0:d=0.04,afade=t=out:st={fade_out:.3f}:d=0.35[vo];"
             f"[1:a]atrim=start={float(music.get('start', 0)):.2f},asetpts=PTS-STARTPTS,aresample=44100,"
@@ -1164,7 +1179,8 @@ async def plain_voice_mix(video_path, movie_wav, total, out, music, target=TARGE
         )
         inputs = [([], voice), (["-stream_loop", "-1"], music["path"]), ([], gate), ([], duck)]
         await _mix_encode(video_path, inputs, fc, total, out, target, -10.0, 14.0)
-        log.info("oddiy video ovozi: personajlar %+.1f dB, qo'shiq %+.1f dB (gapda −%.1f dB)", vg, mg, PLAIN_DUCK_DB)
+        log.info("oddiy video ovozi: personajlar %+.1f dB (ohangi ×%.2f), qo'shiq %+.1f dB (gapda −%.1f dB)", vg, pitch, mg,
+                 PLAIN_DUCK_DB)
     finally:
         for f in (gate, duck):
             try:
@@ -1174,15 +1190,16 @@ async def plain_voice_mix(video_path, movie_wav, total, out, music, target=TARGE
 
 
 async def plain_mux(video_path, movie_wav, total, out, music=None, size=None, target=TARGET_LUFS, music_rel_db=None,
-                    src=None):
+                    src=None, pitch=1.0):
     """Oddiy video. Qo'shiq bo'lsa — plain_voice_mix: qo'shiq doim bir xil, faqat personajlar gapirganda biroz
     pasayadi; kinodan faqat personajlar ovozi qoladi (orqa fon eshitilmaydi). Qo'shiqsiz (yoki PLAIN_BG=1, yoki
     ajratish ishlamasa) — eski usul: kino ovozi to'liq. Video nusxalanadi (qayta kodlanmaydi).
-    music: {"path", "start", "rms"}; src: (kino fayli, sahna boshi) — 5.1 kinoda markaz kanalini olish uchun."""
+    music: {"path", "start", "rms"}; src: (kino fayli, sahna boshi) — 5.1 kinoda markaz kanalini olish uchun.
+    pitch: ovoz ohangi (PLAIN_PITCH — o'zgartirilgan, 1 — aslicha). Eski usulda kinoning butun ovoziga qo'llanadi."""
     total = float(total)
     if music and not PLAIN_BG:
         try:
-            await plain_voice_mix(video_path, movie_wav, total, out, music, target, src)
+            await plain_voice_mix(video_path, movie_wav, total, out, music, target, src, pitch)
             return {"width": size or SIZE, "height": frame_h(size), "duration": total}
         except asyncio.CancelledError:
             raise
@@ -1192,7 +1209,7 @@ async def plain_mux(video_path, movie_wav, total, out, music=None, size=None, ta
     mv = max(-12.0, min(24.0, -20.0 - wav_rms_db(movie_wav)))
     fade_out = max(0.0, total - 0.35)
     # kirishlar: [0] kino ovozi, [1] musiqa
-    fc = (f"[0:a]aformat=sample_fmts=fltp:channel_layouts=stereo,volume={mv:.1f}dB,"
+    fc = (f"[0:a]aformat=sample_fmts=fltp:channel_layouts=stereo,{pitch_filter(pitch, total)}volume={mv:.1f}dB,"
           f"afade=t=in:st=0:d=0.04,afade=t=out:st={fade_out:.3f}:d=0.35")
     if music:
         mg = max(-40.0, min(20.0, (-20.0 + rel) - float(music.get("rms", -20.0))))

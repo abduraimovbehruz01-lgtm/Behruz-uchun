@@ -123,7 +123,9 @@ Matn tagidagi yoki tayyor video tagidagi «🎵 Oddiy video» tugmasi:
 
 **Instagram tavsifi** (hikoya va oddiy videoda): birinchi qatorda «Kino kodi: 125» yoki «Anime kodi: 125» (kodni bot so‘raydi, `/kod 125` bilan o‘zgartiriladi), tagida kino haqida qisqa ma’lumot (nomisiz) va 5 ta heshteg. Kod videoga ham yoziladi (`CODE_ON_VIDEO=0` — faqat tavsifda). **Ovozli (hikoya) videoning oxirida** tomoshabinni qiziqtiradigan gap aytiladi: matnga «Bu kinoni ko‘rmoqchimisiz? Unda profildagi botga 125 kodini kiriting.» (animeda «Bu animeni …») gapi qo‘shiladi — o‘zingiz o‘qisangiz uni ham o‘qiysiz, «🗣 Gemini ovozida o‘qit» esa kod yozilmagan bo‘lsa avval kodni so‘raydi. Oddiy (ovozsiz) videoga qo‘shilmaydi. Sahnalar aynan ovozda o‘qilgan matnga moslanadi (kod ovoz yozilgandan keyin berilsa — keyingi ovozda aytiladi). `SPOKEN_END=0` — o‘chirish, `SPOKEN_END_TEXT_KINO` / `SPOKEN_END_TEXT_ANIME` — gap matni.
 
-Tugmalar: «🎞 Boshqa sahna», «🎵 Boshqa qo‘shiq», «🔇 Qo‘shiqsiz», «🎶 O‘z musiqamni qo‘yish», «📐 9:16» (oddiy videoda tepasi va pasti qora, xiralashtirilgan fon yo‘q).
+**Ovozni o‘zgartirish** (2026-12-28): personajlarning o‘z ovozi 1,18 barobar (2,9 yarim ton) ko‘tariladi, gapirish tezligi va lab harakatiga mosligi saqlanadi (farqi 5 ms dan kam). Yangi ovoz yasalmaydi, Gemini ishlatilmaydi. Raqam egasi yuborgan namuna bilan o‘sha dublajning aslini solishtirib o‘lchangan. «🎙 Asl ovoz» / «🎙 Ovozni o‘zgartirish» tugmasi shu videoni ikkinchi xil ovozda qayta chiqaradi (tasvir qayta kodlanmaydi, jeton olinmaydi).
+
+Tugmalar: «🎞 Boshqa sahna», «🎵 Boshqa qo‘shiq», «🔇 Qo‘shiqsiz», «🎶 O‘z musiqamni qo‘yish», «🎙 Asl ovoz», «📐 9:16» (oddiy videoda tepasi va pasti qora, xiralashtirilgan fon yo‘q).
 
 **Tezroq yo‘l:** kino yuborilgach chiqadigan «⚡ Oddiy video yasash» tugmasini bossangiz, hikoya matni yozilmaydi va «Oddiy video» ni bosishingiz kutilmaydi: kino tahlil qilinishi bilan eng qiziq sahna tanlanib, video o‘zi yasaladi. Keyin hikoya-video kerak bo‘lsa — video tagidagi «✍️ Hikoya-video uchun matn yozish».
 
@@ -195,6 +197,7 @@ PDF sahifalari rasmga aylantiriladi (300 sahifagacha). Juda uzun sahifalar (webt
 | `X264_PARAMS` | x264 qo‘shimcha sozlamasi (standart `me=dia:subme=1:rc-lookahead=5` — tezroq va kam xotira), o‘chirish: `0` | yo‘q |
 | `ENC_THREADS` | x264 oqimlari (standart 1 — bepul serverda tezlikka ta’sir qilmaydi, xotirani tejaydi) | yo‘q |
 | `PLAIN_MIN_SEC`, `PLAIN_MAX_SEC` | Oddiy video uzunligi chegarasi (45 va 120 soniya) | yo‘q |
+| `PLAIN_PITCH` | Oddiy videoda personajlar ovozi necha barobar ko‘tariladi (standart 1.18; pastroq ovoz uchun 1 dan kichik son, `1` — o‘chirish) | yo‘q |
 | `PLAIN_MUSIC_RMS` | Oddiy videoda qo‘shiq balandligi, dBFS (standart −19; kattaroq — balandroq) | yo‘q |
 | `PLAIN_DUCK_DB` | Personajlar gapirganda qo‘shiq necha dB pasayadi (standart 0 — pasaymaydi, doim bir xil) | yo‘q |
 | `PLAIN_VOICE_RMS` | Personajlar ovozi balandligi, dBFS (standart −15) | yo‘q |
