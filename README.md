@@ -16,7 +16,7 @@ Telegram bot: kinoni yuborasiz → bot 2 daqiqagacha o‘zbekcha qiziqtiruvchi m
 
 Matnni o‘zgartirmoqchi bo‘lsangiz, yangi matnni yozib yuborasiz. «🔄 Boshqa matn» tugmasi boshqa variant yozdiradi. Yangi ovoz yuborsangiz, video qaytadan yig‘iladi.
 
-Buyruqlar: `/start`, `/dublaj`, `/ovozla`, `/bekor`, `/musiqa`, `/janr`, `/uzunlik`, `/manga`, `/4k`, `/kod`, `/ovoz`.
+Buyruqlar: `/start`, `/tayyor`, `/dublaj`, `/ovozla`, `/bekor`, `/musiqa`, `/janr`, `/uzunlik`, `/manga`, `/4k`, `/kod`, `/ovoz`.
 
 ## Boshqalarga pullik ochish (`/admin`)
 
@@ -46,6 +46,16 @@ Qanday ishlaydi:
 - Tezlikni o‘zgartirish limitni sarflamaydi: tayyor ovoz ffmpeg bilan tezlashtiriladi (ohang o‘zgarmaydi). Balandlik −16 LUFS ga keltiriladi, mp3 160 kbit/s.
 - Hikoya-video («🗣 Gemini ovozida o‘qit») va manga-video («🗣 Gemini bilan o‘qit») ham shu sozlamalar bilan o‘qitiladi (ohang «Oddiy» bo‘lsa — «Hikoyachi»); butun matn bitta so‘rovda, gaplar ovozga keyin Gemini bilan moslanadi.
 - Yangi kod bilan birinchi ishga tushganda bot bitta qisqa so‘rov bilan ovozni tekshiradi (logda «Gemini ovoz sinovi ✅»), natija saqlanadi va qayta ishga tushganda takrorlanmaydi.
+
+## Tayyor video ovozini o‘zgartirish (`/tayyor`, 2026-12-28)
+
+Faqat egasiga. 5 daqiqagacha video yuborilsa, bot «Nima qilay?» deb so‘raydi: «🎙 Ovozini o‘zgartirish», «🔼 4K qilish», «🎬 Kino deb olib, video yasash». `/tayyor` bosib yoki «ovoz» deb izoh yozib yuborilsa — so‘ramasdan boshlaydi.
+
+1. Gapirayotganlarning o‘z ovozi 1,18 barobar ko‘tariladi (oddiy videodagi kabi), tasvir qayta kodlanmaydi (H.264 bo‘lsa), musiqasi va orqa foni qoladi. Fondan asl gap `toza.py` bilan olib tashlanadi — ostida ikkilanib eshitilmaydi, gap orasidagi past inglizcha ham yo‘qoladi.
+2. Tugmalar: «🎵 Fonini olib, qo‘shiq qo‘yish» (kutubxonadan), «🎶 O‘z musiqamni qo‘yish», «🎙 Asl ovoz», «🔼 4K qilish».
+3. Kino ishi alohida saqlanadi: tayyor video yuborilganda yuklangan kino o‘chmaydi.
+
+Oddiy videoning «🔇 Qo‘shiqsiz» varianti ham endi shunday: kino foni o‘zgarmaydi, faqat ovoz almashadi. Uzunlik chegarasi: `READY_MAX_SEC` (300).
 
 ## O‘zbekcha dublaj (`/dublaj`)
 
@@ -125,7 +135,7 @@ Matn tagidagi yoki tayyor video tagidagi «🎵 Oddiy video» tugmasi:
 
 **Ovozni o‘zgartirish** (2026-12-28): personajlarning o‘z ovozi 1,18 barobar (2,9 yarim ton) ko‘tariladi, gapirish tezligi va lab harakatiga mosligi saqlanadi (farqi 5 ms dan kam). Yangi ovoz yasalmaydi, Gemini ishlatilmaydi. Raqam egasi yuborgan namuna bilan o‘sha dublajning aslini solishtirib o‘lchangan. «🎙 Asl ovoz» / «🎙 Ovozni o‘zgartirish» tugmasi shu videoni ikkinchi xil ovozda qayta chiqaradi (tasvir qayta kodlanmaydi, jeton olinmaydi).
 
-**Ostidagi asl til** (`toza.py`, 2026-12-28): o‘zbekcha dublaj tagida past eshitiladigan inglizcha (yoki ruscha) gap olib tashlanadi. Kino faylida boshqa tildagi yo‘lak ham bo‘lsa («3 tilda»), u vaqti va balandligi moslanib o‘zbekcha yo‘lakdan ayiriladi: sinovda asl tovush gap orasida −49 dB, dublaj ostida −42 dB gacha tushdi (deyarli eshitilmaydi). Bitta yo‘lakli kinoda faqat dublajdan ancha past gaplar jim qilinadi: gap orasi va boshidagi inglizcha yo‘qoladi, dublaj bilan bir vaqtda aytilgani esa juda past bo‘lib qolishi mumkin. «🔇 Qo‘shiqsiz» variantda kino ovozi to‘liq qoladi.
+**Ostidagi asl til** (`toza.py`, 2026-12-28): o‘zbekcha dublaj tagida past eshitiladigan inglizcha (yoki ruscha) gap olib tashlanadi. Kino faylida boshqa tildagi yo‘lak ham bo‘lsa («3 tilda»), u vaqti va balandligi moslanib o‘zbekcha yo‘lakdan ayiriladi: sinovda asl tovush gap orasida −49 dB, dublaj ostida −42 dB gacha tushdi (deyarli eshitilmaydi). Bitta yo‘lakli kinoda faqat dublajdan ancha past gaplar jim qilinadi: gap orasi va boshidagi inglizcha yo‘qoladi, dublaj bilan bir vaqtda aytilgani esa juda past bo‘lib qolishi mumkin. «🔇 Qo‘shiqsiz» variantda kino foni qoladi, unda ham gap orasidagi past asl gap olib tashlanadi.
 
 Tugmalar: «🎞 Boshqa sahna», «🎵 Boshqa qo‘shiq», «🔇 Qo‘shiqsiz», «🎶 O‘z musiqamni qo‘yish», «🎙 Asl ovoz», «📐 9:16» (oddiy videoda tepasi va pasti qora, xiralashtirilgan fon yo‘q).
 

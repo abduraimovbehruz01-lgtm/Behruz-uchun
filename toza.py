@@ -197,9 +197,57 @@ def dub_spans(x, segs, sr, pre=0.06, post=0.10):
     return [[round(float(a), 3), round(float(b), 3)] for a, b in out], round(over, 2)
 
 
+# ---------------------------------------------------------------- 3) fon: aralashmadan gapni olib tashlash
+
+def background(mix, speech, voice, segs, sr, block=20.0):
+    """mix (n, 2) dan hamma gapni (speech — undan ajratilgan odam ovozi) olib tashlaydi: musiqa va shovqin qoladi.
+    Ohangi o'zgartirilgan ovoz shu fon ustiga qo'yiladi — ostida asl ovoz ikkilanib eshitilmaydi.
+    Qaytaradi: (fon, voice ni asl balandligiga keltiradigan koeffitsiyent)."""
+    n = min(len(mix), len(speech), len(voice))
+    n2, h2 = 2048, 512
+    win = np.hanning(n2 + 1)[:n2].astype(np.float32)
+    out = np.zeros((n, 2), np.float32)
+    step, edge = int(block * sr) // h2 * h2, 4 * n2
+
+    def tf(x):
+        return np.fft.rfft(np.lib.stride_tricks.sliding_window_view(x, n2)[::h2] * win, axis=1).astype(np.complex64)
+    for a in range(0, n, step):                     # bo'laklab: uzun videoda ham xotira oshmaydi
+        i, j = max(0, a - edge), min(n, a + step + edge)
+        pad = (n2, n2 + (-(j - i)) % h2 + h2)
+        cut = [np.pad(x[i:j], pad) for x in (mix[:, 0], mix[:, 1], speech)]
+        L, R, S = (tf(x) for x in cut)
+        p = np.abs(S) ** 2 / (np.abs(0.5 * (L + R)) ** 2 + 1e-9)
+        p = np.maximum(p, avg(avg(p.T, 1).T, 1))
+        g = np.sqrt(np.clip(1 - 1.2 * p, 0, 1))
+        g = avg(avg(g.T, 1).T, 1)
+        for c, X in enumerate((L, R)):
+            F = np.fft.irfft(X * g, n2, axis=1).astype(np.float32) * win
+            y, w = np.zeros(h2 * (len(F) - 1) + n2, np.float32), np.zeros(h2 * (len(F) - 1) + n2, np.float32)
+            for k in range(len(F)):
+                y[k * h2:k * h2 + n2] += F[k]
+                w[k * h2:k * h2 + n2] += win * win
+            y = (y / np.maximum(w, 1e-3))[n2:n2 + j - i]
+            out[a:min(n, a + step), c] = y[a - i:min(n, a + step) - i]
+    m = np.zeros(n, bool)
+    for a, b in segs:
+        m[int(a * sr):int(b * sr)] = True
+    gain = float(np.sqrt((speech[:n][m] ** 2).mean() / ((voice[:n][m] ** 2).mean() + 1e-12))) if m.any() else 1.0
+    return out, min(4.0, max(0.25, gain))
+
+
 def main(spec):
     res = {}
-    if spec.get("refs"):
+    if spec.get("mix"):
+        with wave.open(spec["mix"], "rb") as w:
+            sr = w.getframerate()
+            x = np.frombuffer(w.readframes(w.getnframes()), np.int16).astype(np.float32).reshape(-1, w.getnchannels())
+        y, res["gain"] = background(x[:, [0, -1]] / 32768, read(spec["speech"])[0], read(spec["voice"])[0], spec["segs"], sr)
+        with wave.open(spec["out"], "wb") as w:
+            w.setnchannels(2)
+            w.setsampwidth(2)
+            w.setframerate(sr)
+            w.writeframes(np.round(np.clip(y, -1, 1) * 32767).astype(np.int16).tobytes())
+    elif spec.get("refs"):
         d, sr = read(spec["voice"])
         y, res["izoh"] = subtract(d, [read(p)[0] for p in spec["refs"]])
         res["ok"] = y is not None

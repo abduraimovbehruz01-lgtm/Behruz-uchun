@@ -45,8 +45,8 @@ FEATURES = [("hikoya", "🎬 Hikoya-video"), ("oddiy", "🎵 Oddiy video"), ("ov
             ("kalit", "🔑 O‘z Gemini kalitini ulash")]
 BUTTONS = {"gtts": "ovoz", "regen": "hikoya", "plain": "oddiy", "pnext": "oddiy", "want_plain": "oddiy", "v916": "v916",
            "v916:p": "v916", "pvoice": "oddiy", "mown": "musiqa", "mown:p": "musiqa", "as_video": "musiqa"}
-CLOSED_CB = ("up4k", "gt_", "db_", "mg_", "tts", "voice:")           # mijozga hech qachon ochilmaydi
-CLOSED_CMD = {"4k", "sifat", "manga", "dublaj", "dublyaj", "ovozla", "tts", "ovoz"}
+CLOSED_CB = ("up4k", "gt_", "db_", "mg_", "tts", "voice:", "tv")           # mijozga hech qachon ochilmaydi
+CLOSED_CMD = {"4k", "sifat", "tayyor", "manga", "dublaj", "dublyaj", "ovozla", "tts", "ovoz"}
 CFG = {"ochiq": False, "karta": "", "egasi": "", "aloqa": "", "sinov": 1, "birga": 2, "yangi": True, "adminlar": [],
        "paket": [[1, 1000], [10, 9000], [20, 18000], [50, 45000]], "narx_v": 1, "f": {k: True for k, _ in FEATURES}}
 

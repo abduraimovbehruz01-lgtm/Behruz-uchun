@@ -1249,6 +1249,54 @@ async def plain_voice_mix(video_path, movie_wav, total, out, music, target=TARGE
                 pass
 
 
+async def voice_swap_mix(video_path, movie_wav, total, out, pitch, target=TARGET_LUFS, src=None):
+    """Qo'shiqsiz: videoning o'z foni (musiqasi, shovqini) o'zgarmaydi, faqat odam ovozining ohangi almashadi."""
+    voice, segs, _, tight = await plain_voice(movie_wav, total, src)
+    if not segs:
+        raise RuntimeError("videoda gap topilmadi")
+    base = os.path.splitext(movie_wav)[0]
+    speech, fon = base + "_gap.wav", base + "_fon.wav"
+    gate = os.path.splitext(out)[0] + "_gate.wav"
+    try:
+        await run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", movie_wav, "-af",
+                   f"pan=mono|c0=0.5*c0+0.5*c1,aresample=44100,apad=whole_dur={total:.4f}", "-c:a", "pcm_s16le", "-t",
+                   f"{total:.4f}", speech], timeout=600)
+        if not await isolate_voice(speech, total):
+            raise RuntimeError("ovozni fondan ajratib bo'lmadi")
+        res = await _toza({"mix": movie_wav, "speech": speech, "voice": voice, "segs": segs, "out": fon})
+        edge = dict(pad=(0.0, 0.0), ramp=(0.03, 0.10), join=0.0) if tight else dict(pad=(0.15, 0.25), ramp=(0.08, 0.25), join=0.4)
+        write_envelope(gate, total, segs, 1.0, 0.0, **edge)
+        fc = (f"[0:a]aformat=sample_fmts=fltp:channel_layouts=mono,{pitch_filter(pitch, total)}volume={res['gain']:.4f}[v0];"
+              "[2:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=mono[g];"
+              "[v0][g]amultiply,pan=stereo|c0=c0|c1=c0[vo];"
+              f"[1:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,apad=whole_dur={total:.4f}[fo];"
+              f"[fo][vo]amix=inputs=2:duration=first:normalize=0,{LIMITER}[a]")
+        await _mix_encode(video_path, [([], voice), ([], fon), ([], gate)], fc, total, out, target, -10.0, 14.0)
+        log.info("faqat ovoz ohangi almashdi (×%.2f), fon o'zgarmadi", pitch)
+    finally:
+        for f in (speech, fon, gate):
+            if os.path.exists(f):
+                os.remove(f)
+
+
+async def split_ready(path, folder, total):
+    """Foydalanuvchi yuborgan tayyor video: tasvir (H.264 bo'lsa — nusxa, aks holda bir marta kodlanadi) va ovoz (WAV)."""
+    out, _ = await run(["ffprobe", "-v", "error", "-select_streams", "V:0", "-show_entries", "stream=codec_name,pix_fmt",
+                        "-of", "json", path], timeout=120)
+    s = (json.loads(out or b"{}").get("streams") or [{}])[0]
+    cv, cb = os.path.join(folder, "tayyor.mp4"), os.path.join(folder, "tayyor_bg.wav")
+    if s.get("codec_name") == "h264" and s.get("pix_fmt") == "yuv420p":
+        enc = ["-c:v", "copy"]
+    else:
+        enc = ["-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p", "-c:v", "libx264", "-preset", FINAL_PRESET, "-crf",
+               "18", "-threads", ENC_THREADS]
+    await run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", path, "-map", "0:V:0", "-an", *enc, "-movflags", "+faststart",
+               cv, "-map", "0:a:0", "-vn", "-af",
+               f"aresample=44100:async=1:first_pts=0,aformat=channel_layouts=stereo,apad=whole_dur={total:.4f}",
+               "-ac", "2", "-ar", "44100", "-c:a", "pcm_s16le", "-t", f"{total:.4f}", cb], timeout=max(900.0, total * 20))
+    return cv, cb
+
+
 async def plain_mux(video_path, movie_wav, total, out, music=None, size=None, target=TARGET_LUFS, music_rel_db=None,
                     src=None, pitch=1.0):
     """Oddiy video. Qo'shiq bo'lsa — plain_voice_mix: qo'shiq doim bir xil, faqat personajlar gapirganda biroz
@@ -1265,6 +1313,14 @@ async def plain_mux(video_path, movie_wav, total, out, music=None, size=None, ta
             raise
         except Exception as e:
             log.warning("personajlar ovozini ajratib bo'lmadi — eski usulda aralashtiriladi: %r", e)
+    elif abs(pitch - 1.0) >= 0.005:
+        try:
+            await voice_swap_mix(video_path, movie_wav, total, out, pitch, target, src)
+            return {"width": size or SIZE, "height": frame_h(size), "duration": total}
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            log.warning("faqat ovozni almashtirib bo'lmadi — butun tovush ohangi almashadi: %r", e)
     rel = PLAIN_MUSIC_DB if music_rel_db is None else float(music_rel_db)
     mv = max(-12.0, min(24.0, -20.0 - wav_rms_db(movie_wav)))
     fade_out = max(0.0, total - 0.35)
