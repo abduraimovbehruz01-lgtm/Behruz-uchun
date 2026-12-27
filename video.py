@@ -69,6 +69,14 @@ CLEAN = "" if CLEAN.strip().lower() in ("", "0", "off") else CLEAN
 # lekin 3–4 barobar arzon: oddiy videoda kodlash ~25–30% tezlashdi
 SHARPEN = os.environ.get("VIDEO_SHARPEN", "convolution=0m='-1 -1 -1 -1 21 -1 -1 -1 -1':0rdiv=0.0769231")
 SHARPEN = "" if SHARPEN.strip().lower() in ("", "0", "off", "yo'q") else SHARPEN
+# 2026-12-27 (egasi: «grainni oshirmasdan Sharpen»): sahnalar tiniq.py da tiniqlashtiriladi — dona kamayadi, faqat kontur
+# va mayda detal o'tkirlashadi. Yuqoridagi SHARPEN/CLEAN — zaxira: OpenCV yo'q yoki server juda sekin bo'lsa ishlaydi.
+# O'chirish: VIDEO_TINIQ=0 (VIDEO_SHARPEN=0 ham o'chiradi)
+TINIQ = os.environ.get("VIDEO_TINIQ", "1").strip().lower() not in ("", "0", "off", "yo'q") and bool(SHARPEN)
+TINIQ_MEM_MB = 700               # xotirasi cheklangan serverda shundan kam bo'sh joy qolsa — eski usul
+TINIQ_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tiniq.py")
+_tiniq_fails = 0                 # ketma-ket xatolar: 3 ta bo'lsa — bot qayta yonguncha eski usul
+_sources = {}                    # kino fayli → tasvir ma'lumoti (_source)
 
 
 def x264_opts():
@@ -108,9 +116,11 @@ async def run(cmd, timeout=None):
     return out, err
 
 
-async def run_progress(cmd, total_sec, on_progress, timeout=None):
-    """ffmpeg ni -progress bilan ishga tushiradi va tayyor bo'lgan soniyalarni on_progress(soniya) ga berib turadi."""
-    cmd = [cmd[0], "-progress", "pipe:1", "-nostats", *cmd[1:]]
+async def run_progress(cmd, total_sec, on_progress, timeout=None, raw=False):
+    """ffmpeg ni -progress bilan ishga tushiradi va tayyor bo'lgan soniyalarni on_progress(soniya) ga berib turadi.
+    raw=True — buyruq (tiniq.py) out_time_us= qatorlarini o'zi chiqaradi."""
+    if not raw:
+        cmd = [cmd[0], "-progress", "pipe:1", "-nostats", *cmd[1:]]
     proc = await asyncio.create_subprocess_exec(
         *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
     )
@@ -647,10 +657,113 @@ def text_overlays(workdir, watermark="", cta=None, fade=False, size=None, cta_fr
     return res
 
 
+async def _source(movie):
+    """Kino tasviri: (eni, bo'yi, piksel nisbati, rang belgilari, vaqti aniqmi). Bitta fayl uchun bir marta o'qiladi."""
+    key = (movie, os.path.getsize(movie) if os.path.exists(movie) else 0)
+    if key not in _sources:
+        out, _ = await run(["ffprobe", "-v", "error", "-select_streams", "V:0", "-show_entries",
+                            "stream=width,height,sample_aspect_ratio,color_range,color_space,color_transfer,"
+                            "color_primaries:stream_side_data=rotation:format=format_name", "-of", "json", movie], timeout=180)
+        j = json.loads(out or b"{}")
+        s = (j.get("streams") or [{}])[0]
+        try:
+            num, den = (s.get("sample_aspect_ratio") or "1:1").split(":")
+            sar = float(num) / float(den) if float(num) and float(den) else 1.0
+        except ValueError:
+            sar = 1.0
+        tags = [f"{k}={s[n]}" for k, n in (("color_primaries", "color_primaries"), ("color_trc", "color_transfer"),
+                                           ("colorspace", "color_space"))
+                if re.fullmatch(r"[a-z0-9-]+", str(s.get(n) or "")) and s[n] not in ("unknown", "reserved", "gbr")]
+        while len(_sources) > 20:
+            _sources.pop(next(iter(_sources)))
+        exact = (j.get("format") or {}).get("format_name") not in ("mpegts", "mpeg")   # bularda aniq vaqtga o'tib bo'lmaydi
+        iw, ih = int(s.get("width") or 0), int(s.get("height") or 0)
+        if any(round(float(x.get("rotation") or 0)) % 180 for x in s.get("side_data_list") or []):
+            iw, ih, sar = ih, iw, 1.0 / sar      # telefonda tik olingan video: ffmpeg o'zi buradi
+        _sources[key] = (iw, ih, sar, tags, exact)
+    return _sources[key]
+
+
+def work_size(iw, ih, sar, W, H):
+    """Tozalash qaysi o'lchamda qilinadi: qirqilgan kadrning o'z o'lchami, lekin chiqishdan katta emas."""
+    r = W / H
+    if not iw or not ih:
+        return W, H
+    h = min(ih, iw * sar / r)
+    if h >= H:
+        return W, H
+    if abs(sar - 1.0) < 1e-3:                    # odatdagi kino: _crop bilan aynan bir xil, qayta o'lchanmaydi
+        return max(2, 2 * int(min(iw, ih * r) / 2)), max(2, 2 * int(h / 2))
+    return max(2, 2 * int(h * r / 2)), max(2, 2 * int(h / 2))
+
+
+async def render_tiniq(movie, t, frames, out_video, out_audio, has_audio=True, overlays=(), maxrate=6000, size=None,
+                       grade=True, progress=None, thumbs=None, thumb_fps=2):
+    """Bitta sahna tiniq.py orqali: ffmpeg o'qiydi va qirqadi → dona tozalanadi, kontur o'tkirlashadi → ffmpeg rang beradi,
+    yozuvlarni qo'yadi va kodlaydi. Ovoz va kichik kadrlar o'sha o'qishning o'zida chiqadi."""
+    size = size or SIZE
+    W, H, d = size, frame_h(size), frames / FPS
+    iw, ih, sar, tags, exact = await _source(movie)
+    w, h = work_size(iw, ih, sar, W, H)
+    lead = min(3, int(t * FPS)) if exact else 0  # sahnadan oldingi qo'shni kadrlar (faqat tozalash uchun)
+    t0 = round(t - lead / FPS + 0.02, 3) if lead else t     # +0,02: birinchi kadr t dan oldingi sahnadan olinmasin
+    off = t - t0
+    crop = _crop(size).split(",scale=")[0]
+    dec = ["ffmpeg", "-nostdin", "-v", "error", "-y", "-filter_threads", THREADS, "-threads", THREADS,
+           "-ss", f"{t0:.3f}", "-i", movie]
+    if not has_audio:
+        dec += ["-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo"]
+    dec += ["-map", "0:V:0", "-vf", f"fps={FPS},{crop},scale={w}:{h}:flags=lanczos:out_range=tv,format=yuv420p",
+            "-frames:v", str(frames + lead + 3), "-an", "-pix_fmt", "yuv420p", "-f", "rawvideo", "pipe:1",
+            "-map", "0:a:0" if has_audio else "1:a:0", "-vn",
+            "-af", f"aresample=44100,aformat=sample_fmts=s16:channel_layouts=stereo,atrim={off:.4f}:{off + d:.4f},"
+                   f"asetpts=PTS-STARTPTS,apad=whole_dur={d:.4f}",
+            "-c:a", "pcm_s16le", "-t", f"{d:.4f}", out_audio]
+    if thumbs:
+        dec += ["-map", "0:V:0", "-vf", f"trim=start={off:.4f},setpts=PTS-{off:.4f}/TB,fps={thumb_fps},{crop},"
+                f"scale={yozuv.TW}:{yozuv.TH}", "-t", f"{d:.4f}", "-an", "-pix_fmt", "rgb24", "-f", "rawvideo", thumbs]
+    vf = ",".join(["setsar=1", *(["setparams=range=tv:" + ":".join(tags)] if tags else []), *([GRADE] if grade else []),
+                   "format=yuv420p", *overlays])
+    enc = ["ffmpeg", "-nostdin", "-v", "error", "-y", "-filter_threads", THREADS, "-f", "rawvideo", "-pix_fmt", "yuv420p",
+           "-s", f"{W}x{H}", "-r", str(FPS), "-i", "pipe:0", "-vf", vf, "-frames:v", str(frames), "-an",
+           "-c:v", "libx264", "-preset", FINAL_PRESET, *x264_opts(), "-crf", CRF, "-maxrate", f"{maxrate}k",
+           "-bufsize", f"{2 * maxrate}k", "-g", str(FPS * 2), "-pix_fmt", "yuv420p", "-profile:v", "high",
+           "-threads", ENC_THREADS, "-video_track_timescale", "24000", out_video]
+    spec = {"dec": dec, "enc": enc, "w": w, "h": h, "W": W, "H": H, "frames": frames, "lead": lead, "fps": FPS,
+            "threads": min(8, int(THREADS)) if THREADS.isdigit() else 2, "progress": progress is not None}
+    cmd = [sys.executable, TINIQ_PY, json.dumps(spec)]
+    timeout = max(900.0, d * 60)
+    if progress is None:
+        await run(cmd, timeout=timeout)
+    else:
+        await run_progress(cmd, d, progress, timeout=timeout, raw=True)
+
+
 async def render_shot(movie, t, frames, out_video, out_audio, has_audio=True, overlays=(), maxrate=6000, size=None,
                       grade=True, progress=None, boost=False, thumbs=None, thumb_fps=2):
-    """Bitta sahna: kvadrat qirqish + rang (grade=False bo'lsa — rangsiz, effektsiz) + yengil tiniqlashtirish +
-    yozuvlar, yakuniy sifatda. Ovozi alohida WAV ga."""
+    """Bitta sahna: tiniq.py orqali; u ishlamasa — oddiy usulda (render_simple). Video baribir yasaladi."""
+    global _tiniq_fails
+    bad = 0
+    room = mem_room() if TINIQ else None         # chegara yo'q bo'lsa (o'z serverimiz) — None
+    if TINIQ and _tiniq_fails < 3 and (room is None or room > TINIQ_MEM_MB * 1048576):
+        try:
+            await render_tiniq(movie, t, frames, out_video, out_audio, has_audio, overlays, maxrate, size, grade, progress,
+                               thumbs, thumb_fps)
+            _tiniq_fails = 0
+            return
+        except FFError as e:
+            # OpenCV yo'q yoki server juda sekin — qayta urinish foydasiz
+            bad = 3 if re.search(r"No module named|cannot open shared object|server sekin", str(e)) else 1
+            log.warning("tiniqlashtirish ishlamadi, oddiy usul: %s", str(e)[-400:])
+    await render_simple(movie, t, frames, out_video, out_audio, has_audio, overlays, maxrate, size, grade, progress, boost,
+                        thumbs, thumb_fps)
+    _tiniq_fails += bad      # oddiy usul ishladi — demak ayb kinoda emas, tiniq.py da
+
+
+async def render_simple(movie, t, frames, out_video, out_audio, has_audio=True, overlays=(), maxrate=6000, size=None,
+                        grade=True, progress=None, boost=False, thumbs=None, thumb_fps=2):
+    """Zaxira usul, faqat ffmpeg: kvadrat qirqish + rang (grade=False bo'lsa — rangsiz, effektsiz) + yengil
+    tiniqlashtirish + yozuvlar, yakuniy sifatda. Ovozi alohida WAV ga."""
     d = frames / FPS
     # fps eng boshida: 25/30 kadrli kinolarda tashlab yuboriladigan kadrlar rang/tiniqlik filtrlaridan o'tmaydi
     crop, scale = _crop(size or SIZE).split(",scale=")

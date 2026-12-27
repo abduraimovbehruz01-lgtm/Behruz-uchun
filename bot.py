@@ -3205,7 +3205,17 @@ async def on_startup():
                              "-f", "lavfi", "-i", "sine=f=300:r=44100", "-t", "1", "-c:v", "libx264", "-preset",
                              "ultrafast", "-c:a", "aac", src], timeout=120)
             async with HEAVY:
-                await video.render_shot(src, 0.0, 12, v, a, True, [], 2000, 360, grade=True)
+                if video.TINIQ:      # donasiz tiniqlashtirish (tiniq.py): to'liq o'lchamda, tezligi bilan
+                    t0 = time.time()
+                    try:
+                        await video.render_tiniq(src, 0.2, 18, v, a, True, [], 2000, 1080, True)
+                        log.info("tiniqlashtirish ishlayapti ✅ (18 kadr %.1fs)", time.time() - t0)
+                    except Exception as e:
+                        log.error("tiniqlashtirish ishlamadi: %r", e)
+                        if MAIN_OWNER:
+                            await bot.send_message(MAIN_OWNER, "⚠️ Yangi Sharpen shu serverda ishlamadi, videolar eski usulda "
+                                                               f"tayyorlanadi.\nSababi: <code>{esc(str(e)[-300:])}</code>")
+                await video.render_simple(src, 0.0, 12, v, a, True, [], 2000, 360, grade=True)   # zaxira usul
                 await video.upscale_4k(v, os.path.join(d, "u.mp4"), 720, 720, 0.5)
                 # oddiy video ovozi: markazni ajratish (dialoguenhance), Silero VAD (alohida jarayon), amultiply
                 m = os.path.join(d, "m.wav")
