@@ -931,6 +931,10 @@ STORY_BG = float(os.environ.get("STORY_BG", "0"))
 DEEP_FILTER = os.environ.get("DEEP_FILTER", "/usr/local/bin/deep-filter")
 DIALOG_DELAY = 1536   # dialoguenhance kechikishi, namunada (44.1/48 kHz da FFT 2048 − 512): kesib tashlanadi
 VAD_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "vad.py")
+# 2026-12-28 (egasi: «orqa fondagi inglizcha dublaj eshitilmasin»): kinoda boshqa tildagi yo'lak bo'lsa — ayiriladi, so'ng
+# faqat baland (dublaj) gap qoldiriladi (toza.py). O'chirish: PLAIN_TOZA=0
+PLAIN_TOZA = os.environ.get("PLAIN_TOZA", "1").strip().lower() not in ("", "0", "off", "yo'q")
+TOZA_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "toza.py")
 ENV_SR = 8000         # balandlik egri chiziqlari (gate/duck) shu chastotada yoziladi
 
 
@@ -1058,23 +1062,70 @@ def speech_rms(wav16, segs):
     return float(10 * np.log10(np.mean(y.astype(np.float64) ** 2) + 1e-12))
 
 
+async def _toza(spec):
+    out, _ = await run([sys.executable, TOZA_SCRIPT, json.dumps(spec)], timeout=900)
+    return json.loads((out.decode("utf-8", "ignore").strip().splitlines() or ["{}"])[-1])
+
+
+async def strip_original(movie, t0, dur, out):
+    """Kino faylida bir nechta til bo'lsa: o'zbekcha yo'lakdan (belgisi bo'lmasa — birinchisi) boshqa tildagisiga mos asl
+    tovush ayiriladi — ostidagi inglizcha gap ham, orqa fon ham ketadi. Mos yo'lak bo'lmasa — None."""
+    js, _ = await run(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries",
+                       "stream=channels,channel_layout:stream_tags=language,title", "-of", "json", movie], timeout=120)
+    st = (json.loads(js or b"{}").get("streams") or [])[:5]
+    if len(st) < 2:
+        return None
+    names = [" ".join(str(v) for v in (q.get("tags") or {}).values()).lower() for q in st]
+    order = sorted(range(len(st)), key=lambda i: (not re.search(r"\buz|o.?zbek|узб", names[i]), i))
+    center = all(has_center(int(q.get("channels") or 0), str(q.get("channel_layout") or "")) for q in st)
+    mono = "pan=mono|c0=FC" if center else "aformat=channel_layouts=mono"
+    base = os.path.splitext(out)[0]
+    parts, clean = [f"{base}_y{i}.wav" for i in range(len(st))], base + "_ayrilgan.wav"
+    cmd = ["ffmpeg", "-nostdin", "-v", "error", "-y", "-ss", f"{max(0.0, t0):.3f}", "-i", movie]
+    for i, p in zip(order, parts):
+        cmd += ["-map", f"0:a:{i}", "-vn", "-sn", "-dn", "-af",
+                f"{mono},aresample=22050,atrim=0:{dur:.4f},apad=whole_dur={dur:.4f}", "-ar", "22050", "-ac", "1",
+                "-c:a", "pcm_s16le", "-t", f"{dur:.4f}", p]
+    try:
+        await run(cmd, timeout=900)
+        res = await _toza({"voice": parts[0], "refs": parts[1:], "out": clean})
+        log.info("ovoz yo'laklari: %s — %s", ", ".join(names[i] or "?" for i in order), res.get("izoh"))
+        if not res.get("ok"):
+            return None
+        await run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", clean, "-af",
+                   f"aresample=44100,apad=whole_dur={dur:.4f}", "-ac", "1", "-c:a", "pcm_s16le", "-t", f"{dur:.4f}", out],
+                  timeout=300)
+        return "asl tildagi yo'lak ayirildi"
+    finally:
+        for p in parts + [clean]:
+            try:
+                os.remove(p)
+            except OSError:
+                pass
+
+
 async def plain_voice(movie_wav, total, src=None):
-    """Sahnadan personajlar ovozi (mono WAV), gap oraliqlari va gap balandligi (dBFS). Natija movie_wav yonida
-    saqlanadi — faqat qo'shiq almashganda qayta hisoblanmaydi. src: (kino fayli, sahna boshi)."""
+    """Sahnadan personajlar ovozi (mono WAV), gap oraliqlari, gap balandligi (dBFS) va oraliqlar aniq dublaj chegarasimi.
+    Natija movie_wav yonida saqlanadi — faqat qo'shiq almashganda qayta hisoblanmaydi. src: (kino fayli, sahna boshi)."""
     base = os.path.splitext(movie_wav)[0]
     voice, meta, wav16 = base + "_voice.wav", base + "_voice.json", base + "_voice16.wav"
     st = os.stat(movie_wav)
     key = (f"{st.st_mtime_ns}:{st.st_size}:{total:.3f}:{DIALOG_FILTER}:{int(os.path.exists(DEEP_FILTER))}:"
-           f"{src[0] if src else ''}:{float(src[1]) if src else 0:.3f}")
+           f"{src[0] if src else ''}:{float(src[1]) if src else 0:.3f}:toza{int(PLAIN_TOZA)}")
     try:
         with open(meta, encoding="utf-8") as f:
             m = json.load(f)
         if m.get("key") == key and os.path.exists(voice):
-            return voice, m["segs"], float(m["rms"])
+            return voice, m["segs"], float(m["rms"]), bool(m["aniq"])
     except (OSError, ValueError, KeyError, TypeError):
         pass
-    how = ""
-    if src and src[0] and os.path.exists(src[0]):
+    how, tight = "", False
+    if PLAIN_TOZA and src and src[0] and os.path.exists(src[0]):
+        try:
+            how = await strip_original(src[0], float(src[1]), total, voice) or ""
+        except (FFError, ValueError) as e:
+            log.warning("asl tildagi yo'lakni ayirib bo'lmadi: %r", e)
+    if not how and src and src[0] and os.path.exists(src[0]):
         try:
             if await center_channel(src[0], float(src[1]), total, voice):
                 how = "5.1 markaz kanali"
@@ -1096,6 +1147,14 @@ async def plain_voice(movie_wav, total, src=None):
         if segs and await isolate_voice(voice, total):   # gap joylari topilgach: endi faqat odam ovozi qoladi
             how += ", musiqadan tozalandi"
             await voice_to_wav(voice, wav16)
+        if segs and PLAIN_TOZA:      # dublajdan ancha past gaplar (asl til) — jim
+            try:
+                res = await _toza({"voice": voice, "segs": segs})
+                if res.get("spans"):
+                    segs, tight = [tuple(q) for q in res["spans"]], True
+                    how += f", faqat dublaj (asl til ostida: {res.get('over', 0) * 100:.0f}%)"
+            except (FFError, ValueError) as e:
+                log.warning("past ovozdagi asl gapni ajratib bo'lmadi: %r", e)
         rms = speech_rms(wav16, segs)
     finally:
         try:
@@ -1104,12 +1163,12 @@ async def plain_voice(movie_wav, total, src=None):
             pass
     try:
         with open(meta, "w", encoding="utf-8") as f:
-            json.dump({"key": key, "segs": segs, "rms": rms, "how": how}, f)
+            json.dump({"key": key, "segs": segs, "rms": rms, "aniq": tight, "how": how}, f)
     except OSError:
         pass
     log.info("personajlar ovozi: %s — %d ta gap, jami %.0f s, %.1f dBFS", how, len(segs),
              sum(b - a for a, b in segs), rms)
-    return voice, segs, rms
+    return voice, segs, rms, tight
 
 
 def write_envelope(path, total, segs, inside, outside, pad=(0.15, 0.25), ramp=(0.08, 0.25), join=0.4, sr=ENV_SR):
@@ -1154,9 +1213,10 @@ def pitch_filter(ratio, total):
 async def plain_voice_mix(video_path, movie_wav, total, out, music, target=TARGET_LUFS, src=None, pitch=1.0):
     """Qo'shiq (doim bir xil, gap paytida PLAIN_DUCK_DB ga past) + faqat gap paytidagi personajlar ovozi.
     pitch — ovoz ohangi necha barobar ko'tariladi (1 — aslicha)."""
-    voice, segs, vrms = await plain_voice(movie_wav, total, src)
+    voice, segs, vrms, tight = await plain_voice(movie_wav, total, src)
     base = os.path.splitext(out)[0]
-    gate = write_envelope(base + "_gate.wav", total, segs, 1.0, 0.0, pad=(0.15, 0.25), ramp=(0.08, 0.25), join=0.4)
+    edge = dict(pad=(0.0, 0.0), ramp=(0.03, 0.10), join=0.0) if tight else dict(pad=(0.15, 0.25), ramp=(0.08, 0.25), join=0.4)
+    gate = write_envelope(base + "_gate.wav", total, segs, 1.0, 0.0, **edge)
     duck = write_envelope(base + "_duck.wav", total, segs, 10 ** (-PLAIN_DUCK_DB / 20.0), 1.0,
                           pad=(0.15, 0.3), ramp=(0.35, 0.9), join=1.2)
     try:

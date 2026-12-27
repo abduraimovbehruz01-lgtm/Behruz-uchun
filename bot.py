@@ -3241,6 +3241,7 @@ async def on_startup():
                 m = os.path.join(d, "m.wav")
                 await video.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=f=440:r=44100",
                                  "-t", "3", m], timeout=60)
+                await video._toza({"voice": m, "segs": [[0.0, 3.0]]})     # faqat dublaj ovozini qoldirish (toza.py)
                 await video.plain_voice_mix(v, a, 0.5, os.path.join(d, "p.mp4"),
                                             {"path": m, "start": 0.0, "rms": -20.0}, pitch=video.PLAIN_PITCH)
             log.info("ffmpeg sozlamalari tekshirildi ✅")
