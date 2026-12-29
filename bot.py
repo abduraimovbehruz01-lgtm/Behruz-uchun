@@ -199,6 +199,7 @@ class Job:
     characters: list = field(default_factory=list)
     target_sec: int = 120
     script: list | None = None
+    own_text: str = ""                                 # foydalanuvchi oldindan yuborgan ssenariy (Gemini matni o'rniga)
     title: str = ""
     caption: str = ""
     tags: list = field(default_factory=list)
@@ -375,6 +376,45 @@ def split_sentences(text):
     return [s.strip() for s in re.split(r"(?<=[.!?…])\s+", text.strip()) if s.strip()]
 
 
+OWN_PRE: dict[int, tuple] = {}   # foydalanuvchi → (ssenariy, vaqt): kinodan oldin yuborilgan ssenariy
+OWN_PRE_SEC, OWN_PRE_SEC_OLD = 600, 60   # kino shu vaqt ichida kelsa ulanadi (oldingi kino ochiq bo'lsa — faqat 1 daqiqa)
+
+
+def own_sentences(text):
+    """Oldindan yuborilgan ssenariy → gaplar. Sarlavha va chiziqlar olinadi, abzaslar gaplarga bo'linadi,
+    juda qisqa gaplar yonidagisiga qo'shiladi (har biriga alohida sahna tanlanadi)."""
+    out = []
+    for ln in (text or "").splitlines():
+        ln = ln.strip(" -–—•*_\t")
+        if not re.search(r"\w", ln) or re.match(r"^\W*(ovoz matni|ssenariy|senariy)\b", ln, re.I) and len(ln) < 90:
+            continue
+        part = []
+        for t in re.split(r"(?<=[.!?…])\s+", ln):
+            t = re.sub(r"\s+", " ", t).strip()
+            if not t:
+                continue
+            if part and (len(part[-1].split()) < 6 or len(t.split()) < 3):
+                part[-1] += " " + t
+            else:
+                part.append(t)
+        if len(part) > 1 and len(part[-1].split()) < 4:
+            last = part.pop()
+            part[-1] += " " + last
+        out += part
+    return out
+
+
+def looks_script(text):
+    """Bu kino nomi yoki kodi emas, balki tayyor ssenariymi."""
+    return len(text or "") >= 200 and len(own_sentences(text)) >= 3
+
+
+def take_own_pre(uid, had_old):
+    """Kinodan sal oldin (masalan, uzatishdagi izoh bilan) yuborilgan ssenariy; bo'lmasa — bo'sh."""
+    text, t = OWN_PRE.pop(uid, ("", 0))
+    return text if time.time() - t < (OWN_PRE_SEC_OLD if had_old else OWN_PRE_SEC) else ""
+
+
 def end_text_for(kind, kod):
     """Ovozli videoning oxirgi gapi shu tur (kino/anime) va kod uchun."""
     if SPOKEN_END_TEXT:
@@ -474,8 +514,12 @@ async def write_story(job, st):
         except Exception as e:
             blind = True
             log.warning("kinoni ko'rib bo'lmadi, matn ovozdan yoziladi: %r", e)
+    if job.own_text:
+        return await own_story(job, st)
     await st.set("✍️ Hikoya matni yozilmoqda…", force=True)
     script = build_script(job, await write_checked(job))
+    if job.own_text:   # Gemini yozayotganda foydalanuvchi o'z ssenariysini yubordi
+        return await own_story(job, st)
     if job.movie:
         try:
             frames = await get_frames(job, st)
@@ -484,10 +528,55 @@ async def write_story(job, st):
         except Exception as e:
             blind = True
             log.warning("matnni kino bilan solishtirib bo'lmadi: %r", e)
+    if job.own_text:
+        return await own_story(job, st)
     job.last = time.time()
     if blind:
         await warn(job, "⚠️ Gemini kinoni to‘liq ko‘ra olmadi (limit tugagan yoki Google band). Matnda xato bo‘lishi mumkin: "
                         "ovozga o‘qitishdan oldin tekshiring yoki keyinroq «🔄 Boshqa matn» ni bosing.")
+    return script
+
+
+async def own_story(job, st):
+    """Foydalanuvchining o'z ssenariysi: so'zlariga tegilmaydi, faqat har gapga kinodan sahna topiladi."""
+    text, dur = job.own_text, job.duration
+    await st.set("📝 Ssenariyingizga kinodan sahnalar tanlanmoqda… (1–3 daqiqa)", force=True)
+    sents = own_sentences(text)
+    n = len(sents)
+    script = []
+    for i, t in enumerate(sents):   # taxminiy joy — quyida aniqlanadi
+        a = dur * (0.05 + 0.75 * i / max(1, n - 1))
+        script.append({"matn": t, "start": round(a, 2), "end": round(min(dur, a + 25), 2)})
+    await fit_visuals(job, script)
+    if job.movie:
+        try:
+            await kadr.check_text(gem, HTTP, job, script, await get_frames(job, st))
+        except Exception as e:
+            log.warning("o'z ssenariysiga sahna ko'rib topilmadi: %r", e)
+        for s, t in zip(script, sents):
+            if s["matn"] != t:   # Gemini gapni almashtirgan — asl gap qaytariladi, sahnasi yig'ishda qayta topiladi
+                s["matn"] = t
+                s.pop("joylar", None)
+    if not job.title:
+        job.title = (job.name or "").strip()
+    try:
+        d = await asyncio.wait_for(gem.about(HTTP, job.name or "", sents, job.summary), 70)
+        if not job.kind_manual and d.get("turi") in CODE_LABEL:
+            job.kind = d["turi"]
+        genres = music.clean_genres(d.get("janr"))
+        if genres:
+            job.genres, job.mood = genres, str(d.get("kayfiyat") or "").strip()[:60]
+        job.caption = hide_title((d.get("izoh") or "").strip(), job)
+        job.tags = clean_tags(d.get("heshteglar") or [], job)
+    except Exception as e:
+        log.warning("o'z ssenariysiga tavsif yozilmadi: %r", e)
+    job.weak_model = False
+    if spoken_end_text(job):
+        script.append(cta_item(job, spoken_end_text(job)))
+    job.last = time.time()
+    log.info("o'z ssenariysi: %d gap", n)
+    if job.own_text != text:   # shu orada yangilab yuborildi
+        return await own_story(job, st)
     return script
 
 
@@ -759,6 +848,8 @@ async def remember_job(job):
             meta["code_style"] = job.code_style
         if job.want:
             meta["want"] = job.want
+        if job.own_text:
+            meta["own_text"] = job.own_text
         if job.plain.get("cands"):  # oddiy video sahnalari (matnsiz ham) — qayta ishga tushsa o'sha sahna qoladi
             meta["plain"] = {"cands": job.plain["cands"], "idx": job.plain.get("idx", -1),
                              "used": [list(x) for x in job.plain.get("used", [])]}
@@ -798,6 +889,7 @@ async def resume_job(uid, chat_id):
         job.code_style = meta["code_style"]
     job.genres, job.mood = list(meta.get("genres") or []), meta.get("mood") or ""
     job.want = meta.get("want") or ""
+    job.own_text = meta.get("own_text") or ""
     pl = meta.get("plain") or {}
     if pl.get("cands"):
         job.plain.update(cands=pl["cands"], idx=int(pl.get("idx", -1)), used=[tuple(x) for x in pl.get("used") or []])
@@ -1030,6 +1122,8 @@ async def regen(job):
     gemini.NOTIFY.set(st.soon)
     try:
         job.variant += 1
+        if job.script:   # «🔄 Boshqa matn» — endi Gemini'ning o'z matni kerak
+            job.own_text = ""
         job.target_sec = await get_len(job.chat_id)
         job.script = await write_story(job, st)
         asyncio.create_task(remember_job(job))
@@ -2523,9 +2617,12 @@ async def start_kino(m, media, fname, size):
         job.name, code = split_name_code(m.caption)
         if code:
             job.code = clean_code(code)
+    job.own_text = take_own_pre(job.uid, bool(old))
     JOBS[job.uid] = job
     pullik.kino_take(job)
     asyncio.create_task(remember_job(job))
+    if job.own_text:
+        await m.answer(OWN_SAVED)
     sm = await m.answer(f"🎬 Kino qabul qilindi ({human_mb(size)}). Yuklab olyapman…")
     job.status = Status(m.chat.id, sm.message_id)
     job.task = asyncio.create_task(analyse(job))
@@ -2786,12 +2883,36 @@ async def cmd_genre(m: Message, command: CommandObject):
     await m.answer(f"✅ <b>{esc(song['name'])}</b> — 🎭 {esc(', '.join(g))}\nEndi shu janrdagi kinolarga qo‘yiladi.")
 
 
+OWN_SAVED = ("📝 Ssenariyingiz saqlandi. Gemini matn yozmaydi, video shu ssenariy bo‘yicha yasaladi. "
+             "Sahnalar tanlangach, matnni ovoz tugmalari bilan yuboraman.\n"
+             "O‘zgartirmoqchi bo‘lsangiz, yangisini yuboring.")
+
+
 @dp.message(F.text & ~F.text.startswith("/"))
 async def on_text(m: Message):
     if not allowed(m.from_user.id):
         return await m.answer(f"Bu bot shaxsiy 🙂\nSizning ID: <code>{m.from_user.id}</code>")
     job = JOBS.get(m.from_user.id)
     text = (m.text or "").strip()
+    if looks_script(text):
+        working = job and not job.script and job.task and not job.task.done()
+        if job and not job.script:   # matn hali yozilmagan
+            job.own_text, job.last = text, time.time()
+            asyncio.create_task(remember_job(job))
+            await m.answer(OWN_SAVED)
+            if job.want == "plain":
+                await m.answer("Hozir «oddiy video» tanlangan. Ssenariy bo‘yicha video uchun keyin "
+                               "«✍️ Hikoya-video uchun matn yozish» ni bosing.")
+            elif job.asking == "name":
+                await m.answer("🎬 Endi kino nomini yozing.")
+            elif not working:
+                await m.answer("Endi yuqoridagi «🔁 Qayta urinish» ni bosing.")
+            return
+        OWN_PRE[m.from_user.id] = (text, time.time())
+        if not job:
+            mk = ovozbot.offer(m) if owner_only(m.from_user.id) else None
+            return await m.answer("📝 Bu kino ssenariysi bo‘lsa, 10 daqiqa ichida kinoni yuboring: video shu matn "
+                                  "bo‘yicha yasaladi 🎬", reply_markup=mk)
     if not job:
         try:
             meta = (await music.load(bot, m.chat.id, WORK_DIR)).get("job") or {}

@@ -692,6 +692,21 @@ class Gemini:
             log.warning("kadrlar tanlanmadi: %r", e)
             return {}
 
+    async def about(self, session, name, text, summary=""):
+        """Foydalanuvchining o'z ssenariysi uchun: Instagram izohi, heshteglar, turi, janri va qo'shiq kayfiyati."""
+        prompt = ("Quyida kino/anime haqidagi qisqa Instagram video uchun diktor matni. JSON qaytar:\n"
+                  "izoh — o'zbek (lotin) tilida 1-2 gapli qiziqtiruvchi tavsif: yakunini ochma, kino nomini yozma;\n"
+                  "heshteglar — mavzuga mos 5 ta heshteg; turi — kino yoki anime; janr — 1-3 ta janr (o'zbekcha), "
+                  "asosiysi birinchi; kayfiyat — mos qo'shiq kayfiyati, 2-4 so'z.\n\n"
+                  f"Nomi: {name}\nMazmuni: {(summary or '')[:1500]}\nDiktor matni:\n" + "\n".join(text))
+        arr = {"type": "ARRAY", "items": {"type": "STRING"}}
+        schema = {"type": "OBJECT", "properties": {
+            "izoh": {"type": "STRING"}, "heshteglar": arr, "turi": {"type": "STRING", "enum": ["kino", "anime"]},
+            "janr": {"type": "ARRAY", "items": {"type": "STRING", "enum": GENRES}}, "kayfiyat": {"type": "STRING"}},
+            "required": ["izoh", "heshteglar", "turi", "janr", "kayfiyat"]}
+        return await self.generate_json(session, [{"text": prompt}], schema, temperature=0.4, timeout=60, light=True,
+                                        max_wait=60)
+
     async def write_script(self, session, name, duration, moments, variant=0, target_sec=120, summary="",
                            characters=None):
         """Qiziqtiruvchi matn: 1) hikoya rejasi, 2) reja bo'yicha matn, 3) muharrir tekshirib tuzatadi (1–2 marta),
