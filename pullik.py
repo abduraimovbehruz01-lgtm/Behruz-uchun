@@ -43,7 +43,7 @@ UZT = timezone(timedelta(hours=5))
 FEATURES = [("hikoya", "🎬 Hikoya-video"), ("oddiy", "🎵 Oddiy video"), ("ovoz", "🗣 Gemini ovozi"),
             ("v916", "📐 9:16 (Reels)"), ("musiqa", "🎶 O‘z musiqasini qo‘yish"), ("qoshiq", "🎼 Sizning qo‘shiqlaringiz"),
             ("kalit", "🔑 O‘z Gemini kalitini ulash")]
-BUTTONS = {"gtts": "ovoz", "regen": "hikoya", "plain": "oddiy", "pnext": "oddiy", "want_plain": "oddiy", "v916": "v916",
+BUTTONS = {"gtts": "ovoz", "regen": "hikoya", "regen_men": "hikoya", "plain": "oddiy", "pnext": "oddiy", "want_plain": "oddiy", "v916": "v916",
            "v916:p": "v916", "pvoice": "oddiy", "mown": "musiqa", "mown:p": "musiqa", "as_video": "musiqa"}
 CLOSED_CB = ("up4k", "gt_", "db_", "mg_", "tts", "voice:", "tv")           # mijozga hech qachon ochilmaydi
 CLOSED_CMD = {"4k", "sifat", "tayyor", "manga", "dublaj", "dublyaj", "ovozla", "tts", "ovoz"}

@@ -110,7 +110,8 @@ def _about(job):
     chars = "; ".join(f"{c['ism']} — {c['kim']}" for c in (job.characters or [])[:20])
     return ((f"Movie: «{job.title or job.name}».\n" if job.title or job.name else "")
             + (f"What happens (made by listening only): {job.summary[:2500]}\n" if job.summary else "")
-            + (f"Characters: {chars}\n" if chars else ""))
+            + (f"Characters: {chars}\n" if chars else "")
+            + (gemini.MEN_NOTE + f"The hero («men») is: {job.hero}.\n" if job.style == "men" else ""))
 
 
 def find_prompt(job, texts):
@@ -168,8 +169,9 @@ def check_prompt(job, texts):
         "- \"sabab\": what is wrong (in Uzbek);\n"
         "- \"yangi\": only if togri is false — a new sentence in the same lively spoken Uzbek, about the same length, telling a "
         "real and clearly visible event that fits between its neighbours; otherwise an empty string. The whole text with your replacements "
-        "must remain one connected story about the same hero, without repetitions. The last sentence must stay a concrete event broken off half-way "
-        "at the most exciting point: no question, no comment, never the ending of the movie, no movie title. An empty cliffhanger such as «Va ostonada esa…» is wrong if nothing like that is seen;\n"
+        "must remain one connected story about the same hero, without repetitions. The last sentence must stay "
+        + ("a concrete surprising fact or event" if job.style == "men" else
+           "a concrete event broken off half-way at the most exciting point") + ": no question, no comment, never the ending of the movie, no movie title. An empty cliffhanger such as «Va ostonada esa…» is wrong if nothing like that is seen;\n"
         f"- New sentences and frames must not be from after {_ts(job.duration * 0.85)} (the ending is a secret);\n"
         "- \"kadrlar\": 2–4 frame numbers where the sentence (the new one, if you replaced it) is really seen, the best first, "
         "from different shots.\n"

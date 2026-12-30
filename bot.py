@@ -234,6 +234,8 @@ class Job:
     task: asyncio.Task | None = None
     last: float = field(default_factory=time.time)
     variant: int = 0
+    style: str = ""                                    # matn uslubi: "" (diktor) yoki "men" (qahramon o'zi aytadi)
+    hero: str = ""                                     # «men» uslubida hikoyachi kim (kadr tanlash uchun)
     mode: str = "story"                                # oxirgi video: "story" (hikoya) yoki "plain" (oddiy)
     kind: str = "kino"                                 # "kino" yoki "anime" — videoning pastidagi yozuv uchun
     kind_manual: bool = False                          # foydalanuvchi o'zi tanlagan bo'lsa, Gemini o'zgartirmaydi
@@ -540,6 +542,7 @@ async def write_story(job, st):
 async def own_story(job, st):
     """Foydalanuvchining o'z ssenariysi: so'zlariga tegilmaydi, faqat har gapga kinodan sahna topiladi."""
     text, dur = job.own_text, job.duration
+    job.style = job.hero = ""
     await st.set("📝 Ssenariyingizga kinodan sahnalar tanlanmoqda… (1–3 daqiqa)", force=True)
     sents = own_sentences(text)
     n = len(sents)
@@ -591,7 +594,8 @@ async def write_checked(job):
     """Qiziqtiruvchi matn: reja → matn → muharrir → kadrlar (gemini.write_script)."""
     name = f"{job.name} ({job.asl_nomi})" if job.asl_nomi else job.name
     res = await gem.write_script(HTTP, name, job.duration, job.moments, job.variant, job.target_sec,
-                                 job.summary, job.characters)
+                                 job.summary, job.characters, job.style)
+    job.hero = res.get("qahramon") or ""
     items = res.get("jumlalar") or []
     log.info("matn: %d so'z, %d gap, model %s", gemini.count_words([x.get("matn") or "" for x in items]), len(items),
              res.get("model"))
@@ -859,7 +863,7 @@ async def remember_job(job):
         if job.genres:
             meta.update(genres=job.genres, mood=job.mood)
         if job.script:  # matn ham saqlanadi — davom ettirishda Gemini qayta ishlamaydi
-            meta.update(script=job.script, moments=job.moments, summary=job.summary, characters=job.characters,
+            meta.update(style=job.style, hero=job.hero, script=job.script, moments=job.moments, summary=job.summary, characters=job.characters,
                         title=job.title, caption=job.caption, tags=job.tags, target_sec=job.target_sec,
                         kind=job.kind, kind_manual=job.kind_manual, music_id=job.music_id, no_music=job.no_music)
         lib["job"] = meta
@@ -899,6 +903,7 @@ async def resume_job(uid, chat_id):
         job.korildi, job.asl_nomi = bool(meta.get("korildi")), meta.get("asl_nomi") or ""
     if meta.get("script"):
         job.script, job.moments = meta["script"], meta.get("moments") or []
+        job.style, job.hero = meta.get("style") or "", meta.get("hero") or ""
         job.summary, job.characters = meta.get("summary") or "", meta.get("characters") or []
         job.title, job.caption, job.tags = meta.get("title") or "", meta.get("caption") or "", meta.get("tags") or []
         job.target_sec = min(LEN_CHOICES[-1], int(meta.get("target_sec") or DEFAULT_LEN))
@@ -1105,7 +1110,8 @@ async def send_script(job):
         text += ("\n\n⚠️ <i>Kuchli Gemini’ning bugungi bepul limiti tugagan, matnni yengil model yozdi. Yoqmasa — "
                  "«🔄 Boshqa matn» ni bosing (limit har kuni soat 13:00 da yangilanadi).</i>")
     text += "\n\n🎵 <i>Ovozsiz video kerak bo‘lsa — «Oddiy video»: kinoning eng qiziq sahnasi + qo‘shiq.</i>"
-    rows = [[("🎵 Oddiy video (ovozsiz)", "plain")], [("🔄 Boshqa matn", "regen")]]
+    rows = [[("🎵 Oddiy video (ovozsiz)", "plain")], [("🔄 Boshqa matn", "regen")],
+            [("🙋 «Men» uslubida matn", "regen_men")]]
     if CODE_VIDEO and job.code:
         rows.append([kind_button(job)])
     if ELEVEN_KEY:
@@ -1115,13 +1121,14 @@ async def send_script(job):
     await bot.send_message(job.chat_id, text, reply_markup=kb(*pullik.rows(job.uid, rows)))
 
 
-async def regen(job):
+async def regen(job, style=""):
     if job.script and not await pullik.regen_ok(job):
         return
     st = Status(job.chat_id, (await bot.send_message(job.chat_id, "✍️ Yangi matn yozilmoqda…")).message_id)
     gemini.NOTIFY.set(st.soon)
     try:
         job.variant += 1
+        job.style = style
         if job.script:   # «🔄 Boshqa matn» — endi Gemini'ning o'z matni kerak
             job.own_text = ""
         job.target_sec = await get_len(job.chat_id)
@@ -1321,6 +1328,7 @@ async def finish(job, layout, st=None, caption=True):
         if job.custom_music and job.custom_src and not job.no_music:
             rows.append([("💾 Bu musiqani ro‘yxatga saqlash", "msave")])
         rows.append([("🔄 Boshqa matn", "regen"), ("🎵 Oddiy video", "plain")])
+        rows.append([("🙋 «Men» uslubida matn", "regen_men")])
         rows.append([("🔼 4K qilish", "up4k")])
         job.last_out, job.last_total = out, job.timing["total"]
         ready_out = out
@@ -3276,7 +3284,7 @@ async def on_want_plain(c: CallbackQuery):
             job.task = asyncio.create_task(plain_job(job))
 
 
-@dp.callback_query(F.data.in_({"regen", "retry", "v916", "v11", "v916:p", "v11:p", "plain", "pnext"}))
+@dp.callback_query(F.data.in_({"regen", "regen_men", "retry", "v916", "v11", "v916:p", "v11:p", "plain", "pnext"}))
 async def on_button(c: CallbackQuery):
     await c.answer()
     job = JOBS.get(c.from_user.id)
@@ -3289,10 +3297,10 @@ async def on_button(c: CallbackQuery):
         if not job.status:
             job.status = Status(job.chat_id, (await bot.send_message(job.chat_id, "🔁 Qayta urinilmoqda…")).message_id)
         job.task = asyncio.create_task(analyse(job))
-    elif c.data == "regen":
+    elif c.data in ("regen", "regen_men"):
         if not job.moments:
             return await bot.send_message(job.chat_id, "⏳ Matn hali yozilmoqda…")
-        job.task = asyncio.create_task(regen(job))
+        job.task = asyncio.create_task(regen(job, "men" if c.data == "regen_men" else ""))
     elif c.data in ("v916:p", "v11:p"):
         if not plain_ready(job):
             return await bot.send_message(job.chat_id, "Avval «🎵 Oddiy video» ni bosing.")
