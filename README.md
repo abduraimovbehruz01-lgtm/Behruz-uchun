@@ -72,6 +72,7 @@ Sozlamalar: `DUB_MAX_SEC` (300), `DUB_MAX_VOICES` (6), `DUB_MAX_SPEED` (1.4), `D
 ## Video sifati
 
 - Kino videolari (hikoya, oddiy, 9:16) katta fayllar ulangan bo‘lsa 120 MB gacha bo‘ladi: 2 daqiqalik videoda bitreyt ~2,9 → ~8 Mbit/s, qorong‘i va tez sahnalarda kvadratchalar yo‘qoladi. 49 MB dan kattasi MTProto orqali (muqova rasmi bilan) yuboriladi, izoh va tugmalar alohida xabarda keladi. MTProto ishlamasa, video avtomatik 45 MB ga siqilib, oddiy yo‘l bilan yuboriladi.
+- **2027-01-02 dan tiniqlashtirish standart holatda o‘chiq** (bot 4–5 barobar tez qirqadi). Quyidagilar faqat `VIDEO_SHARPEN` ga filtr berilsa ishlaydi.
 - Tiniqlashtirish (`tiniq.py`, 2026-12-27): dona (grain) kamayadi, faqat kontur va mayda detal o‘tkirlashadi. Har kadr harakati tenglashtirilgan 6 ta qo‘shni kadr bilan tozalanadi, keyin detal niqobi bo‘yicha o‘tkirlashtiriladi; tekis joylar tegilmaydi, konturdagi oq chiziq (halo) qirqiladi. Sinovda eski usulga nisbatan dona 30–45% kam, kontur kamida o‘shancha o‘tkir. Tezligi 2 yadroda sekundiga 8–12 kadr (2 daqiqalik videoga 4–6 daqiqa), yadro ko‘p bo‘lsa tezroq.
 - Zaxira: OpenCV o‘rnatilmagan, server juda sekin (`TINIQ_MIN_FPS` dan past) yoki xotira kam bo‘lsa, sahna eski usulda (3×3 yadro, butun kadrga) tiniqlashtiriladi. Bot ishga tushganda buni o‘zi tekshiradi, ishlamasa egasiga yozadi.
 - Tezlik (2026-12): kodlashda harakat qidiruvi soddalashtirildi (`me=dia:subme=1`), rang filtrlari bitta jadvalga birlashtirildi, `fps` filtr boshiga o‘tkazildi, x264 bitta oqimda (xotira ~40 MB kam). Sinovda sahna kodlash ~30% tezlashdi (sifati o‘zgarmadi), yakuniy ovoz aralashtirish ~28% tezlashdi (AAC endi bir marta kodlanadi).
@@ -205,7 +206,7 @@ PDF sahifalari rasmga aylantiriladi (300 sahifagacha). Juda uzun sahifalar (webt
 | `MAX_VIDEO_KBPS` | Video bitreytining eng yuqori chegarasi, kbit/s (standart 9000) | yo‘q |
 | `VIDEO_TINIQ` | Donasiz tiniqlashtirish (`tiniq.py`), standart `1`. `0` — eski usul | yo‘q |
 | `TINIQ_MIN_FPS` | Server sekundiga shundan kam kadr ishlasa, eski usulga qaytiladi (standart 1) | yo‘q |
-| `VIDEO_SHARPEN` | Zaxira tiniqlashtirish filtri (3×3 `convolution`). `0` — tiniqlashtirish butunlay o‘chadi | yo‘q |
+| `VIDEO_SHARPEN` | Tiniqlashtirish filtri (3×3 `convolution`). Standart `0` — tiniqlashtirish butunlay o‘chiq | yo‘q |
 | `X264_PARAMS` | x264 qo‘shimcha sozlamasi (standart `me=dia:subme=1:rc-lookahead=5` — tezroq va kam xotira), o‘chirish: `0` | yo‘q |
 | `ENC_THREADS` | x264 oqimlari (standart 1 — bepul serverda tezlikka ta’sir qilmaydi, xotirani tejaydi) | yo‘q |
 | `PLAIN_MIN_SEC`, `PLAIN_MAX_SEC` | Oddiy video uzunligi chegarasi (45 va 120 soniya) | yo‘q |

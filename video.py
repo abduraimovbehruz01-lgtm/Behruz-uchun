@@ -67,7 +67,9 @@ CLEAN = "" if CLEAN.strip().lower() in ("", "0", "off") else CLEAN
 # Yengil tiniqlashtirish (kino kadrlari aniqroq ko'rinadi). O'chirish: VIDEO_SHARPEN=0
 # 3x3 yadro (faqat yorqinlik kanali) — avvalgi «unsharp=5:5:0.6» bilan deyarli bir xil natija (SSIM 0.999),
 # lekin 3–4 barobar arzon: oddiy videoda kodlash ~25–30% tezlashdi
-SHARPEN = os.environ.get("VIDEO_SHARPEN", "convolution=0m='-1 -1 -1 -1 21 -1 -1 -1 -1':0rdiv=0.0769231")
+# 2027-01-02 (egasi: bot tez ishlasin, Sharpen kerak emas): standart holatda O'CHIQ, tiniq.py ham ishlamaydi.
+# Qaytarish: VIDEO_SHARPEN="convolution=0m='-1 -1 -1 -1 21 -1 -1 -1 -1':0rdiv=0.0769231"
+SHARPEN = os.environ.get("VIDEO_SHARPEN", "0")
 SHARPEN = "" if SHARPEN.strip().lower() in ("", "0", "off", "yo'q") else SHARPEN
 # 2026-12-27 (egasi: «grainni oshirmasdan Sharpen»): sahnalar tiniq.py da tiniqlashtiriladi — dona kamayadi, faqat kontur
 # va mayda detal o'tkirlashadi. Yuqoridagi SHARPEN/CLEAN — zaxira: OpenCV yo'q yoki server juda sekin bo'lsa ishlaydi.

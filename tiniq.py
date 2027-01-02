@@ -27,6 +27,8 @@ import numpy as np
 cv2.setNumThreads(1)             # parallellik kadrlar bo'yicha (oqimlar), bitta kadr ichida emas
 
 LEAD = 3                         # har ikki tomondan nechta qo'shni kadr
+NEAR = 2                         # donasi kam kinoda har tomondan 2 ta qo'shni kifoya: ~1/3 tezroq, farqi ko'zga ko'rinmaydi
+GRAINY = float(os.environ.get("TINIQ_GRAINY", "0.9"))    # shovqin shundan ko'p bo'lsa — LEAD ta qo'shni (0 — doim)
 KEEP = 0.05                      # asl kadrdan qoladigan ulush
 K_NOISE = 2.0                    # qo'shni kadr shovqindan shuncha barobar ko'p farq qilsa — og'irligi keskin tushadi
 A_FINE, A_MID = 3.0, 1.15        # mayda va o'rta detal kuchaytirilishi (2,2 barobar kattalashtirilganda)
@@ -132,9 +134,11 @@ class Tiniq:
         b2 = cv2.GaussianBlur(b1, (0, 0), self.s2)
         fine, mid = cv2.subtract(y, b1), cv2.subtract(b1, b2)
         # detal niqobi: yumshoq o'tishlar (soya, fokusdan chiqqan fon) va shovqin — 0, haqiqiy detal — 1
-        m = cv2.GaussianBlur(cv2.absdiff(y, b2), (0, 0), 2.6)
+        # (niqob silliq, shuning uchun yarim o'lchamda hisoblanadi — natija o'sha-o'sha, ancha tez)
+        m = cv2.resize(cv2.absdiff(y, b2), (self.W // 2, self.H // 2), interpolation=cv2.INTER_AREA)
+        m = cv2.GaussianBlur(m, (0, 0), 1.3)
         m = np.clip((m - LO) * (1.0 / (HI - LO)), 0.0, 1.0, dtype=np.float32)
-        m = m * m * (3.0 - 2.0 * m)
+        m = cv2.resize(m * m * (3.0 - 2.0 * m), (self.W, self.H), interpolation=cv2.INTER_LINEAR)
         fine -= np.clip(fine, -CORE, CORE)
         s = cv2.add(y, cv2.multiply(m, cv2.addWeighted(fine, self.a_f, mid, self.a_m, 0.0)))
         s = cv2.max(s, cv2.subtract(cv2.erode(y, BOX), UNDER))
@@ -149,7 +153,11 @@ class Tiniq:
     def work(self, frames, t, pairs, at):
         """Bitta tayyor kadr: baytlar. pairs — atrofdagi juftlar (future), at — t → t+1 juftining o'rni."""
         got = [p.result() for p in pairs]
-        y, u, v = self.clean(frames, t, got[at] if 0 <= at < len(got) else None, self.noise([g[2] for g in got]))
+        nxt, noise = got[at] if 0 <= at < len(got) else None, self.noise([g[2] for g in got])
+        if noise <= GRAINY:
+            a = max(0, t - NEAR)
+            frames, t = frames[a:t + NEAR + 1], t - a
+        y, u, v = self.clean(frames, t, nxt, noise)
         return self.sharpen(y).tobytes(), self.chroma(u).tobytes(), self.chroma(v).tobytes()
 
 

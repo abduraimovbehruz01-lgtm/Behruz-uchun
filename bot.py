@@ -206,6 +206,8 @@ class Job:
     voice: str | None = None
     korildi: bool = False                             # lahzalar kinoni ko'rib tuzatilganmi (kadr.watch)
     asl_nomi: str = ""                                # Gemini tanigan asl nomi va yili (syujetni topish uchun)
+    kadr_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    kadr_task: asyncio.Task | None = None              # kadrlarni oldindan olish (frames_early)
     kadrlar: list | None = None                       # kinoning kalit kadrlari: [(vaqt, rasm fayli)] (kadr.py)
     voice_script: list | None = None                  # ovoz yozilgan/o'qitilgan paytdagi matn (sahnalar shunga moslanadi)
     voice_parts: list = field(default_factory=list)   # [(fayl, soniya)] — ovoz bir nechta xabarda kelsa
@@ -494,13 +496,24 @@ def end_note(job, end):
 async def get_frames(job, st):
     """Kinoning kichik kadrlari (bir marta olinadi, matn yozishda ham, kadr tanlashda ham ishlatiladi)."""
     if not job.kadrlar:
-        t0 = time.time()
-        await st.set("👀 Kino kadrlari olinmoqda…", force=True)
-        async with HEAVY:
-            job.kadrlar = await kadr.index(job.movie, os.path.join(job.dir, "kadrlar"), job.duration)
-        log.info("kadrlar olindi: %d ta, %.0fs", len(job.kadrlar), time.time() - t0)
+        if st:
+            await st.set("👀 Kino kadrlari olinmoqda…", force=True)
+        async with job.kadr_lock:        # orqada olinayotgan bo'lsa — o'shani kutamiz, ikki marta olinmaydi
+            if not job.kadrlar:
+                t0 = time.time()
+                async with HEAVY:
+                    job.kadrlar = await kadr.index(job.movie, os.path.join(job.dir, "kadrlar"), job.duration)
+                log.info("kadrlar olindi: %d ta, %.0fs", len(job.kadrlar), time.time() - t0)
     job.last = time.time()
     return job.kadrlar
+
+
+async def frames_early(job):
+    """Gemini kinoni eshitayotganda server bo'sh turadi — kadrlar shu paytda olib qo'yiladi. Xato bo'lsa, keyin qayta olinadi."""
+    try:
+        await get_frames(job, None)
+    except Exception as e:
+        log.warning("kadrlar oldindan olinmadi, keyin olinadi: %r", e)
 
 
 async def write_story(job, st):
@@ -925,6 +938,9 @@ async def drop_job(job):
     pullik.dropped(job)
     if job.task and not job.task.done():
         job.task.cancel()
+    if job.kadr_task and not job.kadr_task.done():
+        job.kadr_task.cancel()
+        await asyncio.gather(job.kadr_task, return_exceptions=True)
     shutil.rmtree(job.dir, ignore_errors=True)
 
 
@@ -1034,6 +1050,8 @@ async def analyse(job):
         if not job.moments:
             t0 = time.time()
             moments, summaries, chars = [], [], {}
+            if job.want != "plain" and not job.kadrlar and not job.script:
+                job.kadr_task = asyncio.create_task(frames_early(job))
             for k, (cpath, mime, start, length) in enumerate(job.chunks):
                 n = len(job.chunks)
                 await st.set(f"🤖 Gemini kinoni eshityapti{f' ({k + 1}/{n})' if n > 1 else ''}… Bu bir necha daqiqa oladi.",
@@ -1075,6 +1093,8 @@ async def analyse(job):
         await st.set("✅ Matn tayyor! Pastda 👇", force=True)
         await send_script(job)
     except asyncio.CancelledError:
+        if job.kadr_task:
+            job.kadr_task.cancel()
         raise
     except Exception as e:
         log.exception("analyse xato")
