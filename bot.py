@@ -1675,7 +1675,7 @@ async def finish_plain(job, layout, st=None, caption=True):
                 sq = os.path.join(job.dir, "oddiy_1x1.mp4")
                 src = (job.movie, p["scene"][0]) if getattr(job, "movie", None) and p.get("scene") else None
                 await video.plain_mux(p["concat"], p["bg"], p["total"], sq, music=mus, size=job.out_px, src=src,
-                                      pitch=video.PLAIN_PITCH if p.get("ovoz", True) else 1.0)
+                                      pitch=video.PLAIN_PITCH if p.get("ovoz", False) else 1.0)
                 p["square"], p["music_name"] = sq, music_label(mus)
                 p["music_miss"] = "" if mus else job.music_why
             out, w, h = p["square"], job.out_px, video.frame_h(job.out_px)
@@ -1697,8 +1697,8 @@ async def finish_plain(job, layout, st=None, caption=True):
             note += f"\n🎵 Qo‘shiq: {esc(p['music_name'])}"
         elif p.get("music_miss") and not job.no_music:
             note += f"\n🔇 Qo‘shiq qo‘shilmadi: {esc(p['music_miss'])}"
-        if video.PLAIN_PITCH != 1:
-            note += "\n🎙 Personajlar ovozi: " + ("o‘zgartirilgan" if p.get("ovoz", True) else "aslicha")
+        if video.PLAIN_PITCH != 1 and p.get("ovoz", False):
+            note += "\n🎙 Personajlar ovozi: o‘zgartirilgan"
         note += "\n🎶 O‘z musiqangiz: pastdagi tugmani bosing yoki musiqani shu videoga reply qiling."
         other = ("📐 9:16 (Reels)", "v916:p") if layout == "square" else ("🖼 4:5 (lenta)", "v11:p")
         rows = [] if ready else [[other, ("🎞 Boshqa sahna", "pnext")]]
@@ -1708,7 +1708,7 @@ async def finish_plain(job, layout, st=None, caption=True):
             rows.append([("🎵 Fonini olib, qo‘shiq qo‘yish" if ready else "🎵 Qo‘shiq qo‘shish", "mback:p")])
         rows.append([("🎶 O‘z musiqamni qo‘yish", "mown:p")])
         if video.PLAIN_PITCH != 1:
-            rows.append([("🎙 Asl ovoz" if p.get("ovoz", True) else "🎙 Ovozni o‘zgartirish", "pvoice")])
+            rows.append([("🎙 Asl ovoz" if p.get("ovoz", False) else "🎙 Ovozni o‘zgartirish", "pvoice")])
         if job.custom_music and job.custom_src and not job.no_music:
             rows.append([("💾 Bu musiqani ro‘yxatga saqlash", "msave")])
         if not job.script and not ready:
@@ -3248,7 +3248,7 @@ async def on_plain_voice(c: CallbackQuery):
         return await bot.send_message(c.from_user.id, "Bu ish eskirgan. Kinoni qaytadan yuboring 🎬")
     if job.busy or (job.task and not job.task.done()):
         return await bot.send_message(job.chat_id, "⏳ Hozir ishlayapman, biroz kuting…")
-    job.plain["ovoz"] = not job.plain.get("ovoz", True)
+    job.plain["ovoz"] = not job.plain.get("ovoz", False)
     job.plain["square"] = None
     job.task = asyncio.create_task(finish_plain(job, job.layout, caption=False))
 
