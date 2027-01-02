@@ -981,6 +981,58 @@ async def center_extract(movie_wav, dur, out):
               timeout=900)
 
 
+DF_LEAD, DF_FADE = 4.0, 0.05     # har bo'lak oldidan filtr «qizishi» uchun qo'shiladigan soniyalar; ulash joyidagi o'tish
+
+
+async def deep_filter(src, od):
+    """deep-filter bitta yadroda ishlaydi, shuning uchun ovoz yadrolar soniga bo'linib, birga tozalanadi va silliq ulanadi.
+    Har bo'lak 4 s oldinroqdan boshlanadi (ortig'i tashlanadi). Qaytaradi: tozalangan fayl."""
+    os.makedirs(od, exist_ok=True)
+    out = os.path.join(od, os.path.basename(src))
+    with wave.open(src) as w:
+        sr, x = w.getframerate(), np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16)
+    k = min(8, int(THREADS) if THREADS.isdigit() else 2, os.cpu_count() or 1, int(len(x) / sr / 12))
+    if k < 2:
+        await run([DEEP_FILTER, "-D", "-o", od, src], timeout=1500)
+        return out
+    lead, fade = int(DF_LEAD * sr), int(DF_FADE * sr)
+    cuts = [len(x) * i // k for i in range(k + 1)]
+
+    def put(path, y):
+        with wave.open(path, "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(sr)
+            w.writeframes(y.tobytes())
+
+    async def part(i):
+        a, b = max(0, cuts[i] - lead), min(len(x), cuts[i + 1] + fade)
+        p, d = os.path.join(od, f"b{i}.wav"), os.path.join(od, f"t{i}")
+        await asyncio.to_thread(put, p, x[a:b])
+        await run([DEEP_FILTER, "-D", "-o", d, p], timeout=1500)
+        with wave.open(os.path.join(d, f"b{i}.wav")) as w:
+            y = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).astype(np.float32)
+        y = np.pad(y[:b - a], (0, max(0, b - a - len(y))))
+        return y[cuts[i] - a:]
+    tasks = [asyncio.create_task(part(i)) for i in range(k)]
+    try:
+        parts = await asyncio.gather(*tasks)
+    except BaseException:
+        for t in tasks:
+            t.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        raise
+    res, up = np.zeros(len(x), np.float32), np.linspace(0.0, 1.0, fade, dtype=np.float32)
+    for i, y in enumerate(parts):
+        if i:
+            y[:fade] *= up
+        if i < k - 1:
+            y[-fade:] *= up[::-1]
+        res[cuts[i]:cuts[i] + len(y)] += y
+    await asyncio.to_thread(put, out, np.clip(np.round(res), -32768, 32767).astype(np.int16))
+    return out
+
+
 async def isolate_voice(voice, dur):
     """voice (mono WAV) dan musiqa va shovqinni olib tashlaydi, joyiga yozadi. Bo'lmasa — False, fayl o'zgarmaydi."""
     if not os.path.exists(DEEP_FILTER):
@@ -990,9 +1042,9 @@ async def isolate_voice(voice, dur):
     try:
         await run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", voice, "-ar", "48000", "-ac", "1", "-c:a",
                    "pcm_s16le", src], timeout=300)
-        await run([DEEP_FILTER, "-D", "-o", od, src], timeout=1500)
+        done = await deep_filter(src, od)
         tmp = base + "_toza.wav"
-        await run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", os.path.join(od, os.path.basename(src)), "-af",
+        await run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", done, "-af",
                    f"aresample=44100,apad=whole_dur={dur:.4f}", "-c:a", "pcm_s16le", "-t", f"{dur:.4f}", tmp],
                   timeout=300)
         os.replace(tmp, voice)
