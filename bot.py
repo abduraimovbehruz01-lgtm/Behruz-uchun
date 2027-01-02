@@ -36,11 +36,13 @@ import music
 import ovoz
 import ovozbot
 import pullik
+import vaqt
 import video
 import yozuv
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("bot")
+vaqt.install()
 
 # ---------------- Sozlamalar (Render → Environment) ----------------
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "").strip()
@@ -298,6 +300,7 @@ class Status:
         if text == self.text or (not force and now - self.t < 4):
             return
         self.text, self.t = text, now
+        vaqt.stage(self.chat_id, self.message_id, text)
         try:
             await bot.edit_message_text(text=text, chat_id=self.chat_id, message_id=self.message_id)
         except (TelegramBadRequest, TelegramRetryAfter):
@@ -319,6 +322,7 @@ class Status:
         asyncio.create_task(go())
 
     async def delete(self):
+        vaqt.stage(self.chat_id, self.message_id, None)
         try:
             await bot.delete_message(chat_id=self.chat_id, message_id=self.message_id)
         except Exception:
@@ -2400,6 +2404,13 @@ async def cmd_start(m: Message):
     if ELEVEN_KEY and not ELEVEN_STATUS.startswith("ishlaydi"):
         warn.append(f"⚠️ ElevenLabs: {esc(ELEVEN_STATUS)}")
     await m.answer(WELCOME + f"\n\nSizning ID: <code>{m.from_user.id}</code>" + ("\n\n" + "\n".join(warn) if warn else ""))
+
+
+@dp.message(Command("vaqt"))
+async def on_vaqt(m: Message):
+    """Egasi uchun: qaysi bosqich qancha vaqt oldi, Gemini nechta so'rovga qancha javob berdi."""
+    if owner_only(m.from_user.id):
+        await m.answer(esc(vaqt.report(m.chat.id)))
 
 
 @dp.message(Command("bekor"))
